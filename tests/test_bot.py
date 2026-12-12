@@ -112,7 +112,8 @@ class Language(TempEnv):
             done, failed = self.i18n.build("en")
         self.assertEqual((done, failed), (1, 1))
         self.assertEqual(self.i18n.catalog("en"), {"Пока": "Bye"})
-        self.assertEqual(self.i18n.missing("en"), 0 if False else self.i18n.missing("en"))
+        with mock.patch.object(self.i18n, "msgids", return_value=ids):
+            self.assertEqual(self.i18n.missing("en"), 1)        # сломанный перевод снова в очереди
 
     def test_send_does_not_call_model(self):
         from aa import llm
