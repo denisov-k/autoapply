@@ -87,7 +87,7 @@ from .registry import TITLES as SOURCE_NAMES  # noqa: E402 — названия 
 
 def forms_howto() -> str:
     """Подсказка для форм в Chrome. AA_SSH в .env: ваша команда подключения к серверу (например ssh root@1.2.3.4)."""
-    ssh = _e(os.environ.get("AA_SSH") or tr("ssh <ваш сервер>"))
+    ssh = _e(os.environ.get("AA_SSH") or tr("ssh [ваш сервер]"))
     return (tr("Чтобы заполнить формы, напишите Claude на компьютере (в приложении Claude, нужен Claude in Chrome):\n<code>Заполни формы autoapply. Инструкция: {p0} cat /opt/autoapply/app/prompts/chrome_forms.md</code>\nClaude заполнит формы во вкладках Chrome. Что сервер не отправил сам, отправляете вы.", p0=ssh))
 
 
