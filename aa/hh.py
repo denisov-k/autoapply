@@ -14,6 +14,7 @@ from hh_applicant_tool.api.errors import ApiError, LimitExceeded
 from hh_applicant_tool.tool import HHApplicantTool
 
 from .core import SECRETS, Vacancy, strip_html
+from .i18n import tr
 
 log = logging.getLogger("aa.hh")
 HH_CONFIG = SECRETS / "hh"
@@ -49,7 +50,7 @@ def _captcha_via_bot(image_data: bytes) -> str:
     con = db()
     kv_set(con, "captcha_answer", "")
     kv_set(con, "await_captcha", "1")
-    bot.send_photo(image_data, "🔐 hh просит капчу для отклика. Пришлите текст с картинки ответом (10 минут).")
+    bot.send_photo(image_data, tr("🔐 hh просит капчу для отклика. Пришлите текст с картинки ответом (10 минут)."))
     deadline = time.time() + 600
     while time.time() < deadline:
         time.sleep(3)
@@ -59,7 +60,7 @@ def _captcha_via_bot(image_data: bytes) -> str:
             return ans
     kv_set(con, "await_captcha", "")
     _CAPTCHA_SKIPPED = True
-    bot.send("⌛ Капча без ответа, отклики на hh в этом прогоне пропущены, попробую в следующем.")
+    bot.send(tr("⌛ Капча без ответа, отклики на hh в этом прогоне пропущены, попробую в следующем."))
     raise CaptchaSkipped("капча hh без ответа")
 
 

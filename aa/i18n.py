@@ -1,34 +1,50 @@
-"""Язык интерфейса бота. Тексты в коде на русском; для другого языка бот переводит исходящее сообщение и подписи
-кнопок быстрой моделью (Haiku) и кэширует перевод в базе (таблица i18n): постоянные тексты переводятся один раз.
+"""Язык интерфейса бота: каталоги переводов.
 
-Язык: kv ui_lang (по умолчанию ru). При первом /start берётся из настроек Telegram пользователя, дальше /lang.
-Не удалось перевести (нет модели, лимиты) — уходит русский текст: бот продолжает работать.
-Письма работодателям этот модуль не трогает: их язык выбирает оценка вакансии.
+Строки интерфейса в коде написаны по-русски и обёрнуты в tr("Найдено {n} вакансий", n=5). Русский текст — ключ.
+Каталог языка: {русский шаблон: перевод}. Его собирает build(): берёт все вызовы tr из кода, переводит недостающие
+шаблоны моделью пачками и проверяет, что подстановки {..} и HTML-теги сохранились. Готовые каталоги лежат в
+locales/<язык>.json (в репозитории), собранные на сервере в work/locales/<язык>.json. Перевод на лету не нужен:
+сообщение собирается из уже переведённого шаблона мгновенно и без лимитов.
+Шаблона нет в каталоге или перевод сломан: русский текст. Язык: kv ui_lang; /lang; при первом /start по Telegram.
+Не переводятся данные (названия вакансий, письма, ответы Claude) и служебные тексты (причины отсева, ошибки).
 """
 from __future__ import annotations
 
-import hashlib
+import ast
 import json
 import logging
+import re
 import threading
+from pathlib import Path
 
-from .core import db, kv_get, kv_set
+from .core import ROOT, WORK_DIR, db, kv_get, kv_set
 
 log = logging.getLogger("aa.i18n")
 LANGS = {"ru": "Русский", "en": "English", "de": "Deutsch", "nl": "Nederlands", "pl": "Polski", "fr": "Français",
          "es": "Español", "it": "Italiano", "pt": "Português", "uk": "Українська", "kk": "Қазақша", "tr": "Türkçe"}
-SCHEMA = "CREATE TABLE IF NOT EXISTS i18n (lang TEXT, h TEXT, text TEXT, PRIMARY KEY (lang, h))"
-PROMPT = """Translate this Telegram bot message and its button labels from Russian into {lang_name} ({lang}).
-Keep exactly as is: HTML tags and attributes, URLs, /commands (like /setup), @usernames, emojis, numbers, file paths,
-code in <code> or <pre>, company names, vacancy titles and other proper names. Keep line breaks. Natural, short UI style.
-Answer only JSON: {{"text": "<translated message>", "buttons": ["<translated label>", ...]}} (same number of buttons).
+REPO_DIR = ROOT / "locales"
+LOCAL_DIR = WORK_DIR / "locales"
+SOURCES = ("aa", "scripts", "run.py")
+BATCH = 60
+PLACEHOLDER = re.compile(r"(?<!\{)\{([A-Za-z_]\w*)(?:![rsa])?(?::[^{}]*)?\}(?!\})")
+TAG = re.compile(r"</?([a-z]+)[^>]*>")
+PROMPT = """Translate the user-interface strings of a Telegram job-search bot from Russian into {lang_name} ({lang}).
+Input: JSON object {{"<id>": "<Russian template>"}}. Output: JSON object with the same ids and translated templates.
+Rules: keep every placeholder in curly braces exactly as is ({{n}}, {{p0}}, {{p1:,}}), keep doubled braces {{{{ }}}},
+HTML tags and attributes, URLs, /commands (like /setup), @usernames, emojis, file paths, config keys and code.
+Keep line breaks and leading/trailing spaces and punctuation. Short, natural UI style, the same tone (informal "you"
+where the language has it). Answer only the JSON object.
 
 {payload}"""
-_busy = threading.local()   # перевод вызывает модель, модель при сбое шлёт предупреждение: не переводить его снова
+_cache: dict[str, tuple[float, dict]] = {}
+_lock = threading.Lock()
 
 
 def lang(con=None) -> str:
-    return kv_get(con or db(), "ui_lang", "") or "ru"
+    try:
+        return kv_get(con or db(), "ui_lang", "") or "ru"
+    except Exception:  # noqa: BLE001 — нет базы (скрипты, тесты): русский
+        return "ru"
 
 
 def set_lang(code: str, con=None) -> bool:
@@ -47,33 +63,107 @@ def detect(language_code: str | None, con=None) -> None:
         kv_set(con, "ui_lang", code if code in LANGS else "en")
 
 
-def translate(text: str, buttons: list[str] | None = None) -> tuple[str, list[str]]:
-    """(текст, подписи кнопок) на языке интерфейса. Для ru или при сбое: как есть."""
-    buttons = buttons or []
-    code = lang()
-    if code == "ru" or getattr(_busy, "on", False) or not (text or buttons):
-        return text, buttons
-    con = db()
-    con.execute(SCHEMA)
-    payload = json.dumps({"text": text, "buttons": buttons}, ensure_ascii=False)
-    h = hashlib.sha1(payload.encode()).hexdigest()
-    row = con.execute("SELECT text FROM i18n WHERE lang=? AND h=?", (code, h)).fetchone()
-    if row:
-        d = json.loads(row["text"])
-        return d["text"], d["buttons"]
-    _busy.on = True
+def _path(code: str) -> Path | None:
+    for d in (LOCAL_DIR, REPO_DIR):
+        p = d / f"{code}.json"
+        if p.exists():
+            return p
+    return None
+
+
+def catalog(code: str) -> dict:
+    p = _path(code)
+    if not p:
+        return {}
+    mtime = p.stat().st_mtime
+    cached = _cache.get(code)
+    if cached and cached[0] == mtime:
+        return cached[1]
     try:
-        from . import brain, llm
-        r = llm.run(PROMPT.format(lang_name=LANGS[code], lang=code, payload=payload), "i18n", timeout=120,
-                    model="haiku", check=False, health_check=False)
-        d = brain._extract_json(r.text) if r.ok else None
-        if not isinstance(d, dict) or not isinstance(d.get("text"), str) or len(d.get("buttons") or []) != len(buttons):
-            return text, buttons
-        con.execute("INSERT OR REPLACE INTO i18n VALUES (?,?,?)", (code, h, json.dumps(d, ensure_ascii=False)))
-        con.commit()
-        return d["text"], list(d["buttons"])
-    except Exception as e:  # noqa: BLE001
-        log.warning("перевод: %s", e)
-        return text, buttons
-    finally:
-        _busy.on = False
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        data = {}
+    _cache[code] = (mtime, data)
+    return data
+
+
+def N_(template: str) -> str:
+    """Пометить строку для каталога без перевода (константы модуля). Перевод при показе: tr(константа)."""
+    return template
+
+
+def tr(template: str, **kw) -> str:
+    """Строка интерфейса на языке пользователя. template: русский шаблон с {именами}."""
+    code = lang()
+    text = template
+    if code != "ru":
+        text = catalog(code).get(template) or template
+    try:
+        return text.format(**kw)
+    except (KeyError, IndexError, ValueError):
+        return template.format(**kw)
+
+
+def placeholders_ok(src: str, dst: str) -> bool:
+    """Перевод годится: те же подстановки и те же HTML-теги."""
+    return (sorted(PLACEHOLDER.findall(src)) == sorted(PLACEHOLDER.findall(dst))
+            and sorted(TAG.findall(src)) == sorted(TAG.findall(dst)))
+
+
+def msgids() -> list[str]:
+    """Все русские шаблоны из вызовов tr("...") и N_("...") в коде."""
+    out: set[str] = set()
+    files = []
+    for s in SOURCES:
+        p = ROOT / s
+        files += [p] if p.is_file() else sorted(p.rglob("*.py"))
+    for f in files:
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for n in ast.walk(tree):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("tr", "N_") and n.args
+                    and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
+                out.add(n.args[0].value)
+    return sorted(out)
+
+
+def build(code: str, model: str | None = None, progress=None) -> tuple[int, int]:
+    """Перевести недостающие шаблоны на язык code. Возвращает (переведено, не удалось)."""
+    from . import brain, llm
+    if code == "ru" or code not in LANGS:
+        return 0, 0
+    with _lock:
+        cat = dict(catalog(code))
+        todo = [m for m in msgids() if m not in cat]
+        done = failed = 0
+        for start in range(0, len(todo), BATCH):
+            part = todo[start:start + BATCH]
+            payload = json.dumps({str(i): s for i, s in enumerate(part)}, ensure_ascii=False, indent=0)
+            r = llm.run(PROMPT.format(lang_name=LANGS[code], lang=code, payload=payload), f"i18n_{code}",
+                        timeout=900, model=model, check=False)
+            try:
+                res = brain._extract_json(r.text) if r.ok else {}
+            except Exception:  # noqa: BLE001
+                res = {}
+            for i, s in enumerate(part):
+                t = res.get(str(i)) if isinstance(res, dict) else None
+                if isinstance(t, str) and t.strip() and placeholders_ok(s, t):
+                    cat[s] = t
+                    done += 1
+                else:
+                    failed += 1
+            LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+            (LOCAL_DIR / f"{code}.json").write_text(json.dumps(dict(sorted(cat.items())), ensure_ascii=False, indent=1),
+                                                    encoding="utf-8")
+            if progress:
+                progress(start + len(part), len(todo))
+        return done, failed
+
+
+def missing(code: str) -> int:
+    if code == "ru":
+        return 0
+    cat = catalog(code)
+    return sum(1 for m in msgids() if m not in cat)

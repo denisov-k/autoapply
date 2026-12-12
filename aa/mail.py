@@ -20,6 +20,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
 from .core import EMAIL_RE, apply_route, db, now_iso, set_status
+from .i18n import tr
 
 log = logging.getLogger("aa.mail")
 MAX_PER_TICK = 3  # писем за один проход watch (каждые 15 минут)
@@ -148,18 +149,18 @@ def auto_send(cfg: dict) -> bool:
 def queue(con, row, to: str | None = None) -> str:
     """Ставит вакансию в очередь на отправку почтой (кнопка «Отправить письмо» или сервер сам)."""
     if not configured():
-        return "❌ почта не настроена (scripts/mail_setup.py)"
+        return tr("❌ почта не настроена (scripts/mail_setup.py)")
     to = to or recipient(row)
     if not to:
-        return "❌ в посте нет адреса почты"
+        return tr("❌ в посте нет адреса почты")
     if not (row["letter"] or "").strip():
-        return "❌ у вакансии нет письма"
+        return tr("❌ у вакансии нет письма")
     extra = json.loads(row["extra"] or "{}")
     extra["mail_to"] = to
     con.execute("UPDATE vacancies SET extra=? WHERE id=?", (json.dumps(extra, ensure_ascii=False), row["id"]))
     set_status(con, row["id"], "mail_auto", f"в очереди на письмо {to}")
     con.commit()
-    return f"📧 в очереди: {to}"
+    return tr("📧 в очереди: {p0}", p0=to)
 
 
 def queue_email_only(con, cfg: dict) -> int:
@@ -188,7 +189,7 @@ def send_pending(cfg: dict, stats: dict, errors: list[str]) -> None:
         smtp = _connect()
     except Exception as e:  # noqa: BLE001
         errors.append(f"почта: вход не удался ({type(e).__name__})")
-        bot.alert_once("smtp_login", "⚠️ Не удалось войти в почту для отправки откликов. Проверьте пароль приложения: scripts/mail_setup.py")
+        bot.alert_once("smtp_login", tr("⚠️ Не удалось войти в почту для отправки откликов. Проверьте пароль приложения: scripts/mail_setup.py"))
         return
     bot.alert_clear("smtp_login")
     sent = 0
@@ -214,7 +215,7 @@ def send_pending(cfg: dict, stats: dict, errors: list[str]) -> None:
             set_status(con, r["id"], "applied", f"написал на почту {to}", applied_at=now_iso())
             sent += 1
             title = (json.loads(r["brain"] or "{}").get("title") or r["title"] or "")[:100]
-            bot.send(f"📧 Отправил письмо на {bot._e(to)}: {bot._e(title)}")
+            bot.send(tr("📧 Отправил письмо на {p0}: {p1}", p0=bot._e(to), p1=bot._e(title)))
             time.sleep(5)
     finally:
         try:

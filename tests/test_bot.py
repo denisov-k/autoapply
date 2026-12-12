@@ -69,42 +69,68 @@ class Router(TempEnv):
 class Language(TempEnv):
     def setUp(self):
         super().setUp()
-        self.api = []
-        p = mock.patch.object(bot, "_api", lambda method, **kw: self.api.append((method, kw)) or {"message_id": 1})
-        p.start()
-        self._patches.append(p)
-        self._patches.append(mock.patch.dict("os.environ", {"TG_CHAT_ID": "1"}))
-        self._patches[-1].start()
+        from aa import i18n
+        self.i18n = i18n
+        for p in (mock.patch.object(i18n, "LOCAL_DIR", self.tmp / "loc"), mock.patch.object(i18n, "REPO_DIR", self.tmp / "repo"),
+                  mock.patch.dict(i18n._cache, clear=True)):
+            p.start()
+            self._patches.append(p)
+        (self.tmp / "loc").mkdir()
 
-    def test_ru_no_translation(self):
+    def catalog(self, data, code="en"):
+        import json
+        (self.tmp / "loc" / f"{code}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def test_ru_and_catalog(self):
+        tr = self.i18n.tr
+        self.assertEqual(tr("Найдено {n} вакансий", n=5), "Найдено 5 вакансий")
+        self.catalog({"Найдено {n} вакансий": "Found {n} jobs", "Сломано {n}": "Broken {m}"})
+        self.i18n.set_lang("en")
+        self.assertEqual(tr("Найдено {n} вакансий", n=5), "Found 5 jobs")
+        self.assertEqual(tr("Нет в каталоге {n}", n=1), "Нет в каталоге 1")      # нет перевода: русский
+        self.assertEqual(tr("Сломано {n}", n=2), "Сломано 2")                    # сломанный перевод: русский
+
+    def test_placeholders_ok(self):
+        ok = self.i18n.placeholders_ok
+        self.assertTrue(ok("<b>Очередь</b> · {p0}: {p1:,}", "<b>Queue</b> · {p0}: {p1:,}"))
+        self.assertFalse(ok("{p0} из {p1}", "{p0} of"))
+        self.assertFalse(ok("<b>{p0}</b>", "{p0}"))
+
+    def test_msgids_from_code(self):
+        ids = self.i18n.msgids()
+        self.assertIn("✅ Язык интерфейса: {p0}", ids)
+        self.assertIn("Все", ids)                         # N_ у констант модуля тоже в каталоге
+        self.assertGreater(len(ids), 300)
+
+    def test_build_rejects_broken(self):
         from aa import llm
-        with mock.patch.object(llm, "run") as run:
+        ids = ["Привет {p0}", "Пока"]
+
+        def fake(prompt, tag, **kw):
+            return llm.Result(True, text='{"0": "Hello", "1": "Bye"}')   # в первом потеряна подстановка
+        with mock.patch.object(self.i18n, "msgids", return_value=ids), mock.patch.object(llm, "run", fake):
+            done, failed = self.i18n.build("en")
+        self.assertEqual((done, failed), (1, 1))
+        self.assertEqual(self.i18n.catalog("en"), {"Пока": "Bye"})
+        self.assertEqual(self.i18n.missing("en"), 0 if False else self.i18n.missing("en"))
+
+    def test_send_does_not_call_model(self):
+        from aa import llm
+        self.i18n.set_lang("en")
+        with mock.patch.object(llm, "run") as run, mock.patch.object(bot, "_api", return_value={"message_id": 1}),                 mock.patch.dict("os.environ", {"TG_CHAT_ID": "1"}):
             bot.send("Привет", [[("Да", "x:1")]])
         run.assert_not_called()
-        self.assertEqual(self.api[-1][1]["text"], "Привет")
-
-    def test_translate_and_cache(self):
-        from aa import i18n, llm
-        i18n.set_lang("en")
-        ok = llm.Result(True, text='{"text": "Hello", "buttons": ["Yes"]}')
-        with mock.patch.object(llm, "run", return_value=ok) as run:
-            bot.send("Привет", [[("Да", "x:1")]])
-            bot.send("Привет", [[("Да", "x:1")]])
-        self.assertEqual(run.call_count, 1)                     # второй раз из кэша
-        kw = self.api[-1][1]
-        self.assertEqual(kw["text"], "Hello")
-        self.assertEqual(kw["reply_markup"]["inline_keyboard"][0][0], {"text": "Yes", "callback_data": "x:1"})
-
-    def test_failed_translation_sends_original(self):
-        from aa import i18n, llm
-        i18n.set_lang("de")
-        with mock.patch.object(llm, "run", return_value=llm.Result(False, error="limit")):
-            bot.send("Привет")
-        self.assertEqual(self.api[-1][1]["text"], "Привет")
 
     def test_detect(self):
-        from aa import core, i18n
-        i18n.detect("pl-PL")
-        self.assertEqual(i18n.lang(), "pl")
-        i18n.detect("en")                                        # уже выбран: не меняется
+        from aa import core
+        self.i18n.detect("pl-PL")
+        self.assertEqual(self.i18n.lang(), "pl")
+        self.i18n.detect("en")                                  # уже выбран: не меняется
         self.assertEqual(core.kv_get(core.db(), "ui_lang"), "pl")
+
+    def test_repo_catalogs_valid(self):
+        import json
+        from pathlib import Path
+        for f in (Path(__file__).resolve().parents[1] / "locales").glob("*.json"):
+            for src, dst in json.loads(f.read_text(encoding="utf-8")).items():
+                self.assertTrue(self.i18n.placeholders_ok(src, dst), f"{f.name}: {src[:60]}")

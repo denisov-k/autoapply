@@ -12,15 +12,13 @@ import time
 import httpx
 
 from .core import SECRETS, db, kv_get, kv_set
+from .i18n import N_, tr
 
 SERVICES = {
     "superjob": {
         "title": "SuperJob",
-        "why": "вакансии SuperJob (Россия)",
-        "steps": "1. Войдите или зарегистрируйтесь на superjob.ru.\n"
-                 "2. Откройте api.superjob.ru, раздел «Регистрация приложения», заполните название (любое) и сайт "
-                 "(можно ссылку на этот проект: https://github.com/denisov-k/AutoApply).\n"
-                 "3. Скопируйте Secret key (начинается с v3.) и пришлите его сюда одним сообщением.",
+        "why": N_("вакансии SuperJob (Россия)"),
+        "steps": N_("1. Войдите или зарегистрируйтесь на superjob.ru.\n2. Откройте api.superjob.ru, раздел «Регистрация приложения», заполните название (любое) и сайт (можно ссылку на этот проект: https://github.com/denisov-k/AutoApply).\n3. Скопируйте Secret key (начинается с v3.) и пришлите его сюда одним сообщением."),
         "env": "SUPERJOB_KEY",
     },
 }
@@ -49,9 +47,7 @@ def ask(service: str) -> None:
     from . import bot
     s = SERVICES[service]
     kv_set(db(), "await_edit", f"w:key_{service}")
-    bot.send(f"🔑 Для источника «{s['why']}» нужен бесплатный ключ {s['title']}.\n{s['steps']}\n"
-             "Ключ сохраню на сервере в secrets/, сообщение с ним удалю из чата. Не нужен этот источник: /setup "
-             f"(и [boards] {service} = false в config.toml).")
+    bot.send(tr("🔑 Для источника «{p0}» нужен бесплатный ключ {p1}.\n{p2}\nКлюч сохраню на сервере в secrets/, сообщение с ним удалю из чата. Не нужен этот источник: /setup (и [boards] {p3} = false в config.toml).", p0=tr(s['why']), p1=s['title'], p2=tr(s['steps']), p3=service))
 
 
 def _check(service: str, key: str) -> bool:
@@ -67,8 +63,8 @@ def on_text(service: str, text: str) -> str:
     key = text.strip().split()[0] if text.strip() else ""
     if not key or not _check(service, key):
         kv_set(db(), "await_edit", f"w:key_{service}")
-        return f"{SERVICES[service]['title']} не принял ключ. Проверьте и пришлите ещё раз (или /setup, чтобы отменить)."
+        return tr("{p0} не принял ключ. Проверьте и пришлите ещё раз (или /setup, чтобы отменить).", p0=SERVICES[service]['title'])
     p = SECRETS / f"{service}.json"
     p.write_text(json.dumps({"key": key}))
     p.chmod(0o600)
-    return f"🔑 Ключ {SERVICES[service]['title']} сохранён, источник заработает со следующего поиска."
+    return tr("🔑 Ключ {p0} сохранён, источник заработает со следующего поиска.", p0=SERVICES[service]['title'])

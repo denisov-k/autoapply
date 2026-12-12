@@ -18,17 +18,16 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from .core import PROFILE, db, kv_get, kv_set
+from .i18n import N_, tr
 
 log = logging.getLogger("aa.profile")
 QUESTIONS = [
-    ("roles", "1/6. Какую работу ищете? Должности или чем хотите заниматься, можно несколько вариантов."),
-    ("place", "2/6. Где? Страна и город, готовы ли к переезду, подходит ли удалёнка."),
-    ("format", "3/6. Формат и график: полный день, смены, сезонная работа, частичная занятость?"),
-    ("money", "4/6. Минимальная зарплата или ставка: сумма, валюта, за месяц или час, до или после налогов. "
-              "Если не знаете, напишите «не знаю»: бот подберёт по рынку."),
-    ("langs", "5/6. Какие языки знаете и на каком уровне? Например: русский родной, английский B1."),
-    ("extra", "6/6. Что ещё важно или точно не подходит? Гражданство и право на работу, жильё от работодателя, "
-              "опыт, ограничения. Если нечего добавить: «нет»."),
+    ("roles", N_("1/6. Какую работу ищете? Должности или чем хотите заниматься, можно несколько вариантов.")),
+    ("place", N_("2/6. Где? Страна и город, готовы ли к переезду, подходит ли удалёнка.")),
+    ("format", N_("3/6. Формат и график: полный день, смены, сезонная работа, частичная занятость?")),
+    ("money", N_("4/6. Минимальная зарплата или ставка: сумма, валюта, за месяц или час, до или после налогов. Если не знаете, напишите «не знаю»: бот подберёт по рынку.")),
+    ("langs", N_("5/6. Какие языки знаете и на каком уровне? Например: русский родной, английский B1.")),
+    ("extra", N_("6/6. Что ещё важно или точно не подходит? Гражданство и право на работу, жильё от работодателя, опыт, ограничения. Если нечего добавить: «нет».")),
 ]
 COMPOSE = """Составь файл criteria.md для бота поиска работы по ответам пользователя. Пиши по-русски, по образцу ниже:
 те же разделы (## Целевые роли, ## Формат и география, ## Деньги, ## Стек или ключевые навыки, ## Языки,
@@ -84,8 +83,8 @@ def start() -> None:
 
 def _ask(i: int) -> None:
     kv_set(db(), "await_edit", f"w:pf_{i}")
-    _send(("📝 <b>Что ищем</b>. Шесть коротких вопросов, отвечайте как удобно.\n\n" if i == 0 else "")
-          + html.escape(QUESTIONS[i][1]) + "\n\nОтменить: /setup")
+    _send((tr("📝 <b>Что ищем</b>. Шесть коротких вопросов, отвечайте как удобно.\n\n") if i == 0 else "")
+          + html.escape(tr(QUESTIONS[i][1])) + tr("\n\nОтменить: /setup"))
 
 
 def on_answer(step: str, text: str) -> None:
@@ -105,13 +104,12 @@ def on_answer(step: str, text: str) -> None:
 
 def _compose(answers: dict, fix: str) -> None:
     from . import brain
-    _send("⏳ Составляю критерии поиска, это до минуты.")
+    _send(tr("⏳ Составляю критерии поиска, это до минуты."))
     con = db()
     example = (PROFILE / "criteria.example.md").read_text(encoding="utf-8")
     prev = kv_get(con, "setup_profile_draft", "") or ""
-    qa = "\n".join(f"{q}\nОтвет: {answers.get(k, '')}" for k, q in QUESTIONS)
-    extra = (f"\n===== Предыдущий вариант =====\n{prev}\n\n===== Поправка пользователя =====\n{fix}\n"
-             "Учти поправку, остальное оставь как было." if fix else "")
+    qa = "\n".join(tr("{p0}\nОтвет: {p1}", p0=q, p1=answers.get(k, '')) for k, q in QUESTIONS)
+    extra = (tr("\n===== Предыдущий вариант =====\n{p0}\n\n===== Поправка пользователя =====\n{p1}\nУчти поправку, остальное оставь как было.", p0=prev, p1=fix) if fix else "")
     try:
         data = brain._extract_json(brain._claude(COMPOSE.format(example=example, answers=qa, fix=extra),
                                                  "profile", timeout=300))
@@ -119,20 +117,18 @@ def _compose(answers: dict, fix: str) -> None:
         if not text:
             raise ValueError("пустой ответ")
     except Exception as e:  # noqa: BLE001
-        _send(f"❌ Не получилось составить критерии ({type(e).__name__}). Попробуйте ещё раз: /profile")
+        _send(tr("❌ Не получилось составить критерии ({p0}). Попробуйте ещё раз: /profile", p0=type(e).__name__))
         return
     kv_set(con, "setup_profile_draft", text)
     countries = [c.upper() for c in data.get("countries") or [] if isinstance(c, str) and len(c) == 2]
     kv_set(con, "setup_profile_countries", json.dumps(countries))
     search, note = _check_search(data.get("search") or {})
     kv_set(con, "setup_profile_search", json.dumps(search, ensure_ascii=False))
-    summary = (f"\n\n🔎 <b>Настройки поиска</b> (profile/search.toml)\nСтраны: {', '.join(countries) or '—'}\n"
-               f"Запросы: {html.escape(', '.join((search.get('queries_ru') or []) + (search.get('queries') or []))[:600])}\n"
-               f"Фильтр по названию: <code>{html.escape(search.get('title_include', '.')[:300])}</code>"
-               + (f"\nОтсекать: <code>{html.escape(search['title_exclude'][:200])}</code>" if search.get("title_exclude") else "")
+    summary = (tr("\n\n🔎 <b>Настройки поиска</b> (profile/search.toml)\nСтраны: {p0}\nЗапросы: {p1}\nФильтр по названию: <code>{p2}</code>", p0=', '.join(countries) or '—', p1=html.escape(', '.join((search.get('queries_ru') or []) + (search.get('queries') or []))[:600]), p2=html.escape(search.get('title_include', '.')[:300]))
+               + (tr("\nОтсекать: <code>{p0}</code>", p0=html.escape(search['title_exclude'][:200])) if search.get("title_exclude") else "")
                + (f"\n⚠️ {note}" if note else ""))
-    _send("📝 <b>Критерии поиска</b> (profile/criteria.md):\n\n<pre>" + html.escape(text[:3000]) + "</pre>" + summary,
-          [[("✅ Сохранить", "w:pf_save:"), ("✏️ Поправить", "w:pf_fix:"), ("Отмена", "w:pf_cancel:")]])
+    _send(tr("📝 <b>Критерии поиска</b> (profile/criteria.md):\n\n<pre>") + html.escape(text[:3000]) + "</pre>" + summary,
+          [[(tr("✅ Сохранить"), "w:pf_save:"), (tr("✏️ Поправить"), "w:pf_fix:"), (tr("Отмена"), "w:pf_cancel:")]])
 
 
 def _check_search(search: dict) -> tuple[dict, str]:
@@ -146,11 +142,11 @@ def _check_search(search: dict) -> tuple[dict, str]:
         exc = re.compile(out["title_exclude"], re.I) if out.get("title_exclude") else None
     except re.error:
         out.update(title_include=".", title_exclude="")
-        return out, "фильтр по названию не собрался, бот будет оценивать все вакансии"
+        return out, tr("фильтр по названию не собрался, бот будет оценивать все вакансии")
     missed = [e for e in examples if not inc.search(e) or (exc and exc.search(e))]
     if missed:
         out.update(title_include=".", title_exclude="")
-        return out, f"фильтр отсекал подходящие названия ({html.escape(', '.join(missed[:3]))}), снял его"
+        return out, tr("фильтр отсекал подходящие названия ({p0}), снял его", p0=html.escape(', '.join(missed[:3])))
     return out, ""
 
 
@@ -158,15 +154,15 @@ def on_button(action: str) -> str:
     con = db()
     if action == "pf_fix":
         kv_set(con, "await_edit", "w:pf_fix")
-        _send("✏️ Напишите, что поправить, например: «минимум 14 евро в час» или «убери склад».")
+        _send(tr("✏️ Напишите, что поправить, например: «минимум 14 евро в час» или «убери склад»."))
         return ""
     if action == "pf_cancel":
         kv_set(con, "setup_profile_draft", "")
-        return "отменено, критерии не изменились"
+        return tr("отменено, критерии не изменились")
     if action == "pf_save":
         draft = kv_get(con, "setup_profile_draft", "")
         if not draft:
-            return "черновик уже не действует: /profile"
+            return tr("черновик уже не действует: /profile")
         p = PROFILE / "criteria.md"
         if p.exists():
             p.with_suffix(".md.bak").write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
@@ -186,25 +182,25 @@ def on_button(action: str) -> str:
             from .bot import SOURCE_NAMES
             from . import keys
             hint_src = ", ".join(SOURCE_NAMES.get(s, s) for s in extra_src)
-            _send(f"🌍 Для ваших стран включаю источники: {hint_src}.")
+            _send(tr("🌍 Для ваших стран включаю источники: {p0}.", p0=hint_src))
             for s in extra_src:
                 if s in keys.SERVICES and not keys.get(s) and load_config().get("boards", {}).get(s, True):
                     keys.ask(s)
-        hint = (f"\nСтраны поиска: {', '.join(countries)}. Пороги зарплаты по ним: /salary {' '.join(countries)}"
+        hint = (tr("\nСтраны поиска: {p0}. Пороги зарплаты по ним: /salary {p1}", p0=', '.join(countries), p1=' '.join(countries))
                 if countries else "")
-        _send("✅ Критерии и настройки поиска сохранены в профиль «" + html.escape(profiles.active(con))
-              + "», со следующего поиска бот ищет и оценивает по ним." + hint,
-              [[("🔔 Найти рассылки вакансий", "w:pf_alerts:")],
-               [("🔎 Подобрать каналы и компании", "w:pf_lists:")]])
-        return "сохранено"
+        _send(tr("✅ Критерии и настройки поиска сохранены в профиль «") + html.escape(profiles.active(con))
+              + tr("», со следующего поиска бот ищет и оценивает по ним.") + hint,
+              [[(tr("🔔 Найти рассылки вакансий"), "w:pf_alerts:")],
+               [(tr("🔎 Подобрать каналы и компании"), "w:pf_lists:")]])
+        return tr("сохранено")
     if action == "pf_alerts":
         threading.Thread(target=suggest_alerts, daemon=True).start()
-        return "ищу рассылки"
+        return tr("ищу рассылки")
     if action == "pf_lists":
         from . import profiles
         profiles.discover_in_background()
-        _send("🔎 Подбираю Telegram-каналы и компании под этот профиль. Это до получаса, отчёты придут сюда.")
-        return "подбираю"
+        _send(tr("🔎 Подбираю Telegram-каналы и компании под этот профиль. Это до получаса, отчёты придут сюда."))
+        return tr("подбираю")
     return ""
 
 
@@ -213,29 +209,27 @@ def suggest_alerts() -> None:
     from . import brain
     p = PROFILE / "criteria.md"
     if not p.exists():
-        _send("Сначала заполните, что ищете: /profile")
+        _send(tr("Сначала заполните, что ищете: /profile"))
         return
-    _send("🔎 Ищу площадки с рассылками вакансий под ваши критерии, это пара минут.")
+    _send(tr("🔎 Ищу площадки с рассылками вакансий под ваши критерии, это пара минут."))
     try:
         items = brain._extract_json(brain._claude(ALERTS.format(criteria=p.read_text(encoding="utf-8")[:4000]),
                                                   "alerts", timeout=900, tools="WebSearch"))
         items = [x for x in items if isinstance(x, dict) and str(x.get("url", "")).startswith("http")][:8]
     except Exception as e:  # noqa: BLE001
-        _send(f"❌ Не получилось подобрать рассылки ({type(e).__name__}). Ещё раз: /alerts find")
+        _send(tr("❌ Не получилось подобрать рассылки ({p0}). Ещё раз: /alerts find", p0=type(e).__name__))
         return
     if not items:
-        _send("Не нашёл подходящих рассылок. Попробуйте ещё раз позже: /alerts find")
+        _send(tr("Не нашёл подходящих рассылок. Попробуйте ещё раз позже: /alerts find"))
         return
     kv_set(db(), "alert_suggestions", json.dumps(items, ensure_ascii=False))
-    me = os.environ.get("SMTP_USER") or "адрес, подключённый к боту (/setup → почта)"
-    lines = [f"🔔 <b>Где подписаться на рассылки вакансий</b>\nПодписывайтесь адресом <b>{html.escape(me)}</b>: "
-             "письма с вакансиями бот разберёт сам. Подписка ваша: часто нужен аккаунт на сайте и согласие "
-             "на рассылку. Платные сервисы и посредники с предоплатой бот не предлагает.\n"]
+    me = os.environ.get("SMTP_USER") or tr("адрес, подключённый к боту (/setup → почта)")
+    lines = [tr("🔔 <b>Где подписаться на рассылки вакансий</b>\nПодписывайтесь адресом <b>{p0}</b>: письма с вакансиями бот разберёт сам. Подписка ваша: часто нужен аккаунт на сайте и согласие на рассылку. Платные сервисы и посредники с предоплатой бот не предлагает.\n", p0=html.escape(me))]
     for x in items:
-        acc = " (нужен аккаунт)" if x.get("account") else ""
+        acc = tr(" (нужен аккаунт)") if x.get("account") else ""
         lines.append(f"• <a href=\"{html.escape(x['url'])}\">{html.escape(str(x.get('name') or x['url']))}</a>"
                      f"{acc}: {html.escape(str(x.get('why') or ''))}")
-    lines.append("\nКакие рассылки уже приходят: /alerts")
+    lines.append(tr("\nКакие рассылки уже приходят: /alerts"))
     _send("\n".join(lines))
 
 
@@ -256,21 +250,21 @@ def status() -> str:
     for r in con.execute("SELECT extra FROM vacancies WHERE source='alert' AND found_at>?", (since,)):
         dom = json.loads(r["extra"] or "{}").get("alert_from", "?")
         vac[dom] = vac.get(dom, 0) + 1
-    lines = ["🔔 <b>Рассылки вакансий за 30 дней</b>"]
+    lines = [tr("🔔 <b>Рассылки вакансий за 30 дней</b>")]
     if by_dom:
         for dom, n in sorted(by_dom.items(), key=lambda x: -x[1]):
-            lines.append(f"• {html.escape(dom)}: писем {n}, вакансий {vac.get(dom, 0)}")
+            lines.append(tr("• {p0}: писем {p1}, вакансий {p2}", p0=html.escape(dom), p1=n, p2=vac.get(dom, 0)))
     else:
-        lines.append("Пока ни одной. Подпишитесь на рассылки площадок адресом, подключённым к боту.")
+        lines.append(tr("Пока ни одной. Подпишитесь на рассылки площадок адресом, подключённым к боту."))
     sugg = json.loads(kv_get(con, "alert_suggestions", "") or "[]")
     if sugg:
         from urllib.parse import urlparse
         got = " ".join(by_dom)
         missing = [x for x in sugg if (urlparse(x["url"]).hostname or "").replace("www.", "").split(".")[0] not in got]
         if missing:
-            lines.append("\nЕщё не приходят (из подобранных): " + ", ".join(
+            lines.append(tr("\nЕщё не приходят (из подобранных): ") + ", ".join(
                 f"<a href=\"{html.escape(x['url'])}\">{html.escape(str(x.get('name') or x['url']))}</a>" for x in missing))
-    lines.append("\nПодобрать рассылки под ваши критерии: /alerts find")
+    lines.append(tr("\nПодобрать рассылки под ваши критерии: /alerts find"))
     return "\n".join(lines)
 
 

@@ -10,6 +10,7 @@ import logging
 import re
 
 from .core import kv_get, kv_set, now_iso
+from .i18n import tr
 
 log = logging.getLogger("aa.forms")
 FORM_RE = re.compile(r"https?://(?:docs\.google\.com/forms|forms\.gle)/[^\s<>\"]+")
@@ -67,13 +68,13 @@ def draft(con, row, fresh: bool = False) -> dict:
         return old
     url = form_url(row["question"])
     if not url:
-        return {"error": "в сообщении нет ссылки на Google-форму"}
+        return {"error": tr("в сообщении нет ссылки на Google-форму")}
     try:
         form = fetch(url)
     except Exception as e:  # noqa: BLE001
-        return {"error": f"анкета не открылась: {type(e).__name__}", "url": url}
+        return {"error": tr("анкета не открылась: {p0}", p0=type(e).__name__), "url": url}
     if not form or not form["items"]:
-        return {"error": "анкета требует входа в Google, бот её прочитать не может. Заполните в Chrome.", "url": url}
+        return {"error": tr("анкета требует входа в Google, бот её прочитать не может. Заполните в Chrome."), "url": url}
     from . import brain
     ask = [{k: i[k] for k in ("n", "kind", "title", "hint", "section", "options", "required")} for i in form["items"]]
     prompt = (
@@ -104,7 +105,7 @@ def draft(con, row, fresh: bool = False) -> dict:
     try:
         res = brain._humanize(brain._extract_json(brain._claude(prompt, "form_draft", timeout=600)))
     except Exception as e:  # noqa: BLE001
-        return {"error": f"черновик не получился: {type(e).__name__}: {e}"[:200], "url": url}
+        return {"error": tr("черновик не получился: {p0}: {p1}", p0=type(e).__name__, p1=e)[:200], "url": url}
     by = {a.get("n"): a for a in (res.get("answers") or []) if isinstance(a, dict)}
     for i in form["items"]:
         a = by.get(i["n"]) or {}
@@ -129,24 +130,24 @@ def set_answer(con, rid, n: int, text: str) -> str:
     d = get(con, rid)
     item = next((i for i in (d or {}).get("items", []) if i["n"] == n), None)
     if not item:
-        return f"❌ вопроса №{n} в анкете нет"
+        return tr("❌ вопроса №{p0} в анкете нет", p0=n)
     text = text.strip()
     if item["kind"] == "multi":
         want = [x.strip() for x in re.split(r"[;\n]", text) if x.strip()]
         picked = [o for o in item["options"] if any(w.lower() == o.lower() or w.lower() in o.lower() for w in want)]
         if not picked:
-            return "❌ не нашёл таких вариантов. Перечислите варианты через точку с запятой."
+            return tr("❌ не нашёл таких вариантов. Перечислите варианты через точку с запятой.")
         item["answer"] = picked
     elif item["kind"] == "choice":
         picked = [o for o in item["options"] if text.lower() == o.lower()] or [o for o in item["options"] if text.lower() in o.lower()]
         if len(picked) != 1:
-            return "❌ не понял, какой вариант. Пришлите его текст точнее."
+            return tr("❌ не понял, какой вариант. Пришлите его текст точнее.")
         item["answer"] = picked[0]
     else:
         item["answer"] = text
     item["check"], item["why"] = False, ""
     kv_set(con, _key(rid), json.dumps(d, ensure_ascii=False))
-    return f"✅ ответ №{n} обновлён"
+    return tr("✅ ответ №{p0} обновлён", p0=n)
 
 
 def _e(s) -> str:
@@ -176,4 +177,4 @@ def pages(d: dict) -> list[str]:
         cur += ("\n\n" if cur else "") + b[:PAGE]
     if cur:
         out.append(cur)
-    return out or ["в анкете нет вопросов"]
+    return out or [tr("в анкете нет вопросов")]

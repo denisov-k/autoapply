@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 from . import mail
 from .core import Vacancy, db, kv_get, kv_set, now_iso, upsert_vacancy
+from .i18n import tr
 
 log = logging.getLogger("aa.inbox")
 MAX_SCAN = 300          # писем за проход: просмотр заголовков дешёвый
@@ -157,7 +158,7 @@ def _clean(body: str) -> str:
 def _classify(rows, vac, sender: str, subject: str, body: str) -> dict:
     from .brain import HUMAN_RULE, _claude, _extract_json, _profile
     lst = "\n".join(f"v{r['rowid']} | {r['company']} | {r['title']}" for r in rows[:40])
-    hint = f"\nСкорее всего письмо по вакансии v{vac['rowid']} ({vac['company']}).\n" if vac else ""
+    hint = tr("\nСкорее всего письмо по вакансии v{p0} ({p1}).\n", p0=vac['rowid'], p1=vac['company']) if vac else ""
     prompt = PROMPT.format(vacancies=lst or "(нет)", hint=hint, sender=sender, subject=subject, body=body,
                            profile=_profile()) + HUMAN_RULE
     data = _extract_json(_claude(prompt, "inbox", timeout=600))
@@ -167,15 +168,14 @@ def _classify(rows, vac, sender: str, subject: str, body: str) -> dict:
 def card(row) -> tuple[str, list]:
     from .bot import _e
     icon = {"invite": "📅", "test": "🧪", "question": "❓"}.get(row["kind"], "✉️")
-    text = (f"{icon} <b>Письмо: {_e(row['subject'] or '')[:150]}</b>\nОт: {_e(row['from_addr'])}\n"
-            f"{_e(row['summary'] or '')}\n\n<blockquote expandable>{_e((row['body'] or '')[:1800])}</blockquote>")
+    text = (tr("{p0} <b>Письмо: {p1}</b>\nОт: {p2}\n{p3}\n\n<blockquote expandable>{p4}</blockquote>", p0=icon, p1=_e(row['subject'] or '')[:150], p2=_e(row['from_addr']), p3=_e(row['summary'] or ''), p4=_e((row['body'] or '')[:1800])))
     buttons = []
     if (row["answer"] or "").strip():
-        text += f"\n\nЧерновик ответа:\n<pre>{_e(row['answer'])}</pre>"
-        buttons = [[("✅ Отправить", f"e:send:{row['key']}"), ("✏️ Править", f"e:edit:{row['key']}"),
+        text += tr("\n\nЧерновик ответа:\n<pre>{p0}</pre>", p0=_e(row['answer']))
+        buttons = [[(tr("✅ Отправить"), f"e:send:{row['key']}"), (tr("✏️ Править"), f"e:edit:{row['key']}"),
                     ("⏭", f"e:skip:{row['key']}")]]
     else:
-        buttons = [[("✏️ Написать ответ", f"e:edit:{row['key']}"), ("⏭", f"e:skip:{row['key']}")]]
+        buttons = [[(tr("✏️ Написать ответ"), f"e:edit:{row['key']}"), ("⏭", f"e:skip:{row['key']}")]]
     return text, buttons
 
 
@@ -257,8 +257,7 @@ def poll(cfg: dict, stats: dict, errors: list[str]) -> None:
         bot.alert_clear("imap_login")
     except Exception as e:  # noqa: BLE001
         errors.append(f"почта: чтение ответов: {type(e).__name__}")
-        bot.alert_once("imap_login", "⚠️ Не удалось прочитать почту (ответы работодателей). "
-                                     "Проверьте пароль приложения: scripts/mail_setup.py", hours=24)
+        bot.alert_once("imap_login", tr("⚠️ Не удалось прочитать почту (ответы работодателей). Проверьте пароль приложения: scripts/mail_setup.py"), hours=24)
 
 
 def _alert_domain(con, domain: str) -> str:
@@ -318,7 +317,7 @@ def _alert(con, msg, domain: str, subject: str, stats: dict, calls: list) -> Non
         if not title:
             continue
         vid = "alert:" + hashlib.sha1(f"{title.lower()}|{company.lower()}".encode()).hexdigest()[:16]
-        desc = "\n".join(x for x in (it.get("salary") and f"Зарплата: {it['salary']}", it.get("snippet")) if x)
+        desc = "\n".join(x for x in (it.get("salary") and tr("Зарплата: {p0}", p0=it['salary']), it.get("snippet")) if x)
         v = Vacancy(id=vid, source="alert", url=href, title=title, company=company, location=it.get("location") or "",
                     description=desc, posted_at=now_iso(),
                     extra={"apply_url": href, "alert_from": domain, "needs_details": True})
@@ -379,7 +378,7 @@ def _handle(con, im, folder: str, uid: bytes, rows, me: str, stats: dict, calls:
     if kind == "reject":
         con.execute("UPDATE mail_replies SET status='seen' WHERE key=?", (key,))
         con.commit()
-        bot.send(f"📭 Отказ по почте: {bot._e(what[:120])}")
+        bot.send(tr("📭 Отказ по почте: {p0}", p0=bot._e(what[:120])))
         return
     row = con.execute("SELECT * FROM mail_replies WHERE key=?", (key,)).fetchone()
     text, buttons = card(row)

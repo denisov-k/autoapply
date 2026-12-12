@@ -20,13 +20,11 @@ import shutil
 import time
 
 from .core import PROFILE, ROOT, db, kv_get, kv_set
+from .i18n import tr
 
 FILES = ("criteria.md", "facts.md", "tone.md", "search.toml", "channels.txt", "companies.txt")
-LISTS = {"channels.txt": "# Telegram-каналы с вакансиями этого профиля, по одному на строку. Подбирает\n"
-                         "# scripts/discover_channels.py (раз в неделю и кнопкой после анкеты /profile).\n",
-         "companies.txt": "# Компании этого профиля: <система>:<slug>  # Название. Подбирает scripts/discover_companies.py\n"
-                          "# (раз в неделю и кнопкой после анкеты /profile). Системы: greenhouse, lever, ashby,\n"
-                          "# smartrecruiters, workable, recruitee, personio, teamtailor.\n"}
+LISTS = {"channels.txt": "# Telegram-каналы с вакансиями этого профиля, по одному на строку. Подбирает\n# scripts/discover_channels.py (раз в неделю и кнопкой после анкеты /profile).\n",
+         "companies.txt": "# Компании этого профиля: <система>:<slug>  # Название. Подбирает scripts/discover_companies.py\n# (раз в неделю и кнопкой после анкеты /profile). Системы: greenhouse, lever, ashby,\n# smartrecruiters, workable, recruitee, personio, teamtailor.\n"}
 STORE = PROFILE / "profiles"
 DEFAULT = "основной"
 WINDOW_DAYS = 30
@@ -95,12 +93,12 @@ def _swap_state(old: str, new: str, con) -> int:
 def switch(name: str, con=None) -> str:
     con = con or db()
     if name == active(con):
-        return f"профиль «{name}» уже активен"
+        return tr("профиль «{p0}» уже активен", p0=name)
     d = STORE / name
     if not d.is_dir():
-        return f"профиля «{name}» нет"
+        return tr("профиля «{p0}» нет", p0=name)
     if _busy():
-        return "идёт поиск, переключите профиль после него"
+        return tr("идёт поиск, переключите профиль после него")
     old = active(con)
     save_active(con)
     for f in FILES:
@@ -119,11 +117,11 @@ def create(name: str, con=None) -> str:
     con = con or db()
     name = name.strip()
     if not NAME.match(name):
-        return "Название: до 20 букв, цифр, пробелов, точек и дефисов."
+        return tr("Название: до 20 букв, цифр, пробелов, точек и дефисов.")
     if (STORE / name).exists():
-        return f"Профиль «{name}» уже есть."
+        return tr("Профиль «{p0}» уже есть.", p0=name)
     if _busy():
-        return "идёт поиск, создайте профиль после него"
+        return tr("идёт поиск, создайте профиль после него")
     old = active(con)
     save_active(con)
     kv_set(con, "profile_active", name)
@@ -140,14 +138,7 @@ def write_search(search: dict, countries: list[str]) -> None:
     intl = [x for x in search.get("queries") or [] if isinstance(x, str)][:8]
     inc, exc = search.get("title_include") or ".", search.get("title_exclude") or ""
     text = (
-        "# Настройки поиска этого профиля. Составлены анкетой /profile, действуют поверх config.toml.\n"
-        "# Править можно вручную или заново через /profile.\n\n"
-        f"[filters]\ntitle_include = {s(inc)}\ntitle_exclude = {s(exc)}\n"
-        f"ats_role_include = {s(inc)}   # сайты компаний и Arbeitnow: тот же фильтр\nats_role_exclude = {s(exc)}\n\n"
-        f"[hh]\nqueries = {q(ru)}\nkz_queries = {q(ru if 'KZ' in countries else [])}\n\n"
-        f"[boards]\nru_queries = {q(ru)}\nadzuna_queries = {q(intl)}\n\n"
-        f"[salary]\ncountries = {q(countries)}\nqueries = {q(intl)}\n\n"
-        f"[telegram]\nfit_regex = {s(inc)}\nchannels_file = \"profile/channels.txt\"   # свои каналы у профиля\n"
+        tr("# Настройки поиска этого профиля. Составлены анкетой /profile, действуют поверх config.toml.\n# Править можно вручную или заново через /profile.\n\n[filters]\ntitle_include = {p0}\ntitle_exclude = {p1}\nats_role_include = {p2}   # сайты компаний и Arbeitnow: тот же фильтр\nats_role_exclude = {p3}\n\n[hh]\nqueries = {p4}\nkz_queries = {p5}\n\n[boards]\nru_queries = {p6}\nadzuna_queries = {p7}\n\n[salary]\ncountries = {p8}\nqueries = {p9}\n\n[telegram]\nfit_regex = {p10}\nchannels_file = \"profile/channels.txt\"   # свои каналы у профиля\n", p0=s(inc), p1=s(exc), p2=s(inc), p3=s(exc), p4=q(ru), p5=q(ru if 'KZ' in countries else []), p6=q(ru), p7=q(intl), p8=q(countries), p9=q(intl), p10=s(inc))
     )
     text = text.replace("adzuna_queries = ", 'companies_file = "profile/companies.txt"   # свои компании у профиля\nadzuna_queries = ', 1)
     (PROFILE / "search.toml").write_text(text, encoding="utf-8")

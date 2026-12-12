@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aa.core import ROOT, db, kv_get, kv_set, load_config, load_env, setup_logging  # noqa: E402
+from aa.i18n import tr  # noqa: E402
 
 load_env()
 log = setup_logging("discover")
@@ -61,8 +62,7 @@ JOB_RE = re.compile(r"ваканси|vacanc|hiring|we.?re looking|ищем|тр�
                     r"откликнуться|резюме|#job|#ваканси|#vacancy", re.I)
 # Канал подходит, если в вакансиях есть ваши ключевые слова. Задаётся в config.toml: [telegram] fit_regex.
 # По умолчанию: любые вакансии разработчиков («AI» и «lead» сами по себе встречаются и в маркетинге/медиа).
-FIT_DEFAULT = (r"разработчик|программист|developer|engineer|инженер|team.?lead|tech.?lead|тимлид|техлид|"
-               r"\bcto\b|head of (?:dev|engineering)|руководител\w* разработ")
+FIT_DEFAULT = ("разработчик|программист|developer|engineer|инженер|team.?lead|tech.?lead|тимлид|техлид|\\bcto\\b|head of (?:dev|engineering)|руководител\\w* разработ")
 FIT_RE = re.compile(FIT_DEFAULT, re.I)
 
 
@@ -163,15 +163,15 @@ OFF_TOPIC_TITLE_RE = re.compile(r"маркетинг|marketing|smm|\bpr\b|digita
 
 def passes(a: dict) -> tuple[bool, str]:
     if OFF_TOPIC_TITLE_RE.search(a["title"] or ""):
-        return False, f"не IT по названию ({a['title'][:40]})"
+        return False, tr("не IT по названию ({p0})", p0=a['title'][:40])
     if a["last_days"] is None or a["last_days"] > FRESH_DAYS:
-        return False, f"нет свежих постов ({a['last_days']} дн.)"
+        return False, tr("нет свежих постов ({p0} дн.)", p0=a['last_days'])
     if a["posts_30d"] < MIN_POSTS_30D:
-        return False, f"мало постов: {a['posts_30d']} за 30 дн."
+        return False, tr("мало постов: {p0} за 30 дн.", p0=a['posts_30d'])
     if a["job_share"] < MIN_JOB_SHARE:
-        return False, f"не про вакансии ({a['job_share']:.0%})"
+        return False, tr("не про вакансии ({p0:.0%})", p0=a['job_share'])
     if a["fit_share"] < MIN_FIT_SHARE or a["fit_30d"] < MIN_FIT_30D:
-        return False, f"не наш профиль ({a['fit_share']:.0%}, {a['fit_30d']} шт.)"
+        return False, tr("не наш профиль ({p0:.0%}, {p1} шт.)", p0=a['fit_share'], p1=a['fit_30d'])
     return True, "ok"
 
 
@@ -196,10 +196,10 @@ def claude_candidates() -> list[str]:
     if crit.exists():
         m = re.search(r"## Целевые роли.*?\n(.*?)\n## ", crit.read_text(encoding="utf-8"), re.S)
         roles = m.group(1).strip() if m else ""
-    langs = "русский и английский"
+    langs = tr("русский и английский")
     if crit.exists():   # языки и страны из criteria.md: для профиля «работа в Нидерландах» не только русские каналы
         text = crit.read_text(encoding="utf-8")
-        parts = [re.search(rf"## {h}[^\n]*\n(.*?)(?:\n## |\Z)", text, re.S) for h in ("Языки", "Формат")]
+        parts = [re.search(rf"## {h}[^\n]*\n(.*?)(?:\n## |\Z)", text, re.S) for h in (tr("Языки"), tr("Формат"))]
         langs = "\n".join(p.group(1).strip() for p in parts if p) or langs
     prompt = (
         "Найди через веб-поиск публичные Telegram-каналы (не чаты и не боты), где регулярно публикуют вакансии "
@@ -266,27 +266,27 @@ def main() -> None:
                 continue    # сетевой сбой: не судим
             if data is None or not data["posts"]:
                 if not e["keep"]:
-                    disabled.append((name, "не открывается или закрыт"))
+                    disabled.append((name, tr("не открывается или закрыт")))
                 continue
             pool.update(mentions(data))
             a = assess(data)
             if e["keep"]:
                 continue
             if a["last_days"] is None or a["last_days"] > DEAD_DAYS:
-                disabled.append((name, f"нет постов {a['last_days']} дн."))
+                disabled.append((name, tr("нет постов {p0} дн.", p0=a['last_days'])))
                 continue
             added = kv_get(con, f"ch_added:{name.lower()}", today)
             if (now.date() - datetime.fromisoformat(added).date()).days >= YIELD_DAYS:
                 since = (now - timedelta(days=YIELD_DAYS)).isoformat()
                 found, good = channel_yield(con, name, since, min_score)
                 if found >= YIELD_MIN_FOUND and good == 0:
-                    disabled.append((name, f"0 подходящих из {found} за {YIELD_DAYS} дн."))
+                    disabled.append((name, tr("0 подходящих из {p0} за {p1} дн.", p0=found, p1=YIELD_DAYS)))
 
         # 2) кандидаты: снежный ком + Claude
         snowball = [n for n, k in pool.most_common() if k >= 2 or n.lower().endswith(("job", "jobs", "vacancy", "vacancies"))]
         from_claude = [] if args.no_claude else claude_candidates()
         log.info("кандидаты: Claude %d, снежный ком %d", len(from_claude), len(snowball))
-        print(f"Кандидатов от Claude: {len(from_claude)}, из упоминаний: {len(snowball)}")
+        print(tr("Кандидатов от Claude: {p0}, из упоминаний: {p1}", p0=len(from_claude), p1=len(snowball)))
         # отложенные с прошлого раза (прошли проверку, но не влезли в MAX_ADD_PER_RUN) идут первыми
         pending = [r["k"].split(":", 1)[1] for r in con.execute("SELECT k FROM kv WHERE k LIKE 'ch_pending:%'")]
         cands = pending + from_claude + snowball
@@ -310,7 +310,7 @@ def main() -> None:
             if data and data.get("error"):
                 continue
             if data is None or not data["posts"]:
-                rejected.append((n, "не публичный канал"))
+                rejected.append((n, tr("не публичный канал")))
                 continue
             a = assess(data)
             ok, why = passes(a)
@@ -321,22 +321,22 @@ def main() -> None:
     accepted = accepted[:MAX_ADD_PER_RUN]
 
     # отчёт
-    rep = [f"Каналы: проверено {len(active)} текущих и {len(queue)} кандидатов."]
+    rep = [tr("Каналы: проверено {p0} текущих и {p1} кандидатов.", p0=len(active), p1=len(queue))]
     if accepted:
-        rep.append("Добавлены:")
-        rep += [f"  + {n}: {html.unescape(a['title'])[:50]} ({a['fit_30d']} подходящих вакансий за 30 дн.)" for n, a in accepted]
+        rep.append(tr("Добавлены:"))
+        rep += [tr("  + {p0}: {p1} ({p2} подходящих вакансий за 30 дн.)", p0=n, p1=html.unescape(a['title'])[:50], p2=a['fit_30d']) for n, a in accepted]
     if disabled:
-        rep.append("Отключены:")
+        rep.append(tr("Отключены:"))
         rep += [f"  - {n}: {why}" for n, why in disabled]
     if not accepted and not disabled:
-        rep.append("Изменений нет.")
+        rep.append(tr("Изменений нет."))
     report = "\n".join(rep)
     print(report)
     if rejected:
-        print("\nОтклонённые кандидаты:\n" + "\n".join(f"  x {n}: {why}" for n, why in rejected))
+        print(tr("\nОтклонённые кандидаты:\n") + "\n".join(f"  x {n}: {why}" for n, why in rejected))
 
     if args.dry_run:
-        print("\n(--dry-run: channels.txt не изменён)")
+        print(tr("\n(--dry-run: channels.txt не изменён)"))
         return
 
     for n, _ in rejected:
@@ -347,7 +347,7 @@ def main() -> None:
         kv_set(con, f"ch_pending:{n}", today)
     con.commit()
     if overflow:
-        print("Отложены до следующего запуска: " + ", ".join(n for n, _ in overflow))
+        print(tr("Отложены до следующего запуска: ") + ", ".join(n for n, _ in overflow))
     if not accepted and not disabled:
         return
 
@@ -360,7 +360,7 @@ def main() -> None:
             new_lines.append(e["raw"])
     if accepted:
         if not any(line.startswith("# Найдено автоматически") for line in new_lines):
-            new_lines += ["", "# Найдено автоматически (scripts/discover_channels.py). Чтобы канал не отключался, допишите «# keep»."]
+            new_lines += ["", tr("# Найдено автоматически (scripts/discover_channels.py). Чтобы канал не отключался, допишите «# keep».")]
         for n, a in accepted:
             title = re.sub(r"[#\n]", " ", html.unescape(a["title"]))[:60]
             new_lines.append(f"{n}  # auto {today}: {title}")
@@ -370,7 +370,7 @@ def main() -> None:
 
     try:
         from aa import bot
-        bot.send("<b>Telegram-каналы обновлены</b>\n" + html.escape(report))
+        bot.send(tr("<b>Telegram-каналы обновлены</b>\n") + html.escape(report))
     except Exception as e:  # noqa: BLE001
         log.warning("bot: %s", e)
 

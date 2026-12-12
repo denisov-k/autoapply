@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from .i18n import tr
 
 log = logging.getLogger("aa.rates")
 URL = "https://open.er-api.com/v6/latest/RUB"
@@ -72,7 +73,6 @@ def update(force: bool = False) -> str:
     except Exception as e:  # noqa: BLE001
         log.warning("курсы валют: %s", e)
         if at and time.time() - at > STALE:
-            bot.alert_once("fx_stale", f"💱 Курсы валют не обновлялись {int((time.time() - at) // 86400)} дн. "
-                                       f"(open.er-api.com: {type(e).__name__}). Пороги зарплаты считаются по старым.",
+            bot.alert_once("fx_stale", tr("💱 Курсы валют не обновлялись {p0} дн. (open.er-api.com: {p1}). Пороги зарплаты считаются по старым.", p0=int((time.time() - at) // 86400), p1=type(e).__name__),
                            hours=72)
-        return f"курсы валют: {e}"
+        return tr("курсы валют: {p0}", p0=e)

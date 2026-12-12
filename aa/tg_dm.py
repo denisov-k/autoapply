@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .core import ROOT, SECRETS, db, kv_get, kv_set, now_iso, set_status
+from .i18n import tr
 
 log = logging.getLogger("aa.tg_dm")
 MSK = timezone(timedelta(hours=3))
@@ -125,22 +126,22 @@ def queue_dm(con, row) -> str:
     """Кнопка «Написать» в меню: ставит вакансию в очередь на сообщение рекрутёру.
     Само сообщение отправляет send_pending (каждые 15 минут, в dm_hours, с лимитами)."""
     if not configured() or not SESSION.with_suffix(".session").exists():
-        return "❌ бот не вошёл в Telegram-аккаунт"
+        return tr("❌ бот не вошёл в Telegram-аккаунт")
     extra = json.loads(row["extra"] or "{}")
     brain = json.loads(row["brain"] or "{}")
     user = recruiter_username(f"{row['contact'] or ''} {brain.get('contact') or ''}", extra.get("channel", ""))
     if not user:
-        return "❌ в посте нет личного контакта рекрутёра"
+        return tr("❌ в посте нет личного контакта рекрутёра")
     last = kv_get(con, f"dm_user:{user.lower()}", "")
     more = bool(last and time.time() - float(last) < 14 * 86400)
     if more and int(kv_get(con, f"dm_more:{user.lower()}", "0") or 0) >= MAX_FOLLOWUPS:
-        return f"❌ @{user} уже писали по {MAX_FOLLOWUPS + 1} вакансиям, дальше лучше вручную"
+        return tr("❌ @{p0} уже писали по {p1} вакансиям, дальше лучше вручную", p0=user, p1=MAX_FOLLOWUPS + 1)
     extra["dm_user"] = user
     extra["dm_followup"] = more
     con.execute("UPDATE vacancies SET extra=? WHERE id=?", (json.dumps(extra, ensure_ascii=False), row["id"]))
     set_status(con, row["id"], "tg_auto", f"в очереди на {'дополнение' if more else 'сообщение'} @{user}")
     con.commit()
-    return f"✈️ в очереди: короткое дополнение в чат с @{user}, ему уже писали" if more else f"✈️ в очереди: @{user}"
+    return tr("✈️ в очереди: короткое дополнение в чат с @{p0}, ему уже писали", p0=user) if more else tr("✈️ в очереди: @{p0}", p0=user)
 
 
 # Вторая вакансия у того же рекрутёра: короткое дополнение в тот же чат, без резюме и без рассказа о себе
@@ -186,16 +187,16 @@ def _can_send(con, cfg: dict) -> tuple[bool, str]:
     tg = cfg["telegram"]
     pause = float(kv_get(con, "dm_pause_until", "0") or 0)
     if time.time() < pause:
-        return False, "пауза после ограничения Telegram"
+        return False, tr("пауза после ограничения Telegram")
     start, end = (int(x) for x in tg.get("dm_hours", "11-19").split("-"))
     hour = datetime.now(MSK).hour
     if not (start <= hour < end):
-        return False, "вне рабочих часов"
+        return False, tr("вне рабочих часов")
     times = [t for t in _sent_times(con) if time.time() - t < 86400]
     if len(times) >= tg.get("dm_per_day", 25):
-        return False, "дневной лимит"
+        return False, tr("дневной лимит")
     if len([t for t in times if time.time() - t < 3600]) >= tg.get("dm_per_hour", 5):
-        return False, "часовой лимит"
+        return False, tr("часовой лимит")
     return True, ""
 
 
@@ -277,7 +278,7 @@ def _send_rows(c, con, rows, cfg: dict, stats: dict, errors: list[str], max_now:
             kv_set(con, "dm_pause_until", str(time.time() + 86400))
             errors.append(f"Telegram ограничил отправку ({type(e).__name__}) — автоотклики в TG на паузе 24 ч")
             from . import bot
-            bot.send(f"⚠️ Telegram ограничил отправку сообщений ({type(e).__name__}). Автоотклики в TG на паузе 24 часа.")
+            bot.send(tr("⚠️ Telegram ограничил отправку сообщений ({p0}). Автоотклики в TG на паузе 24 часа.", p0=type(e).__name__))
             break
         except SKIPPABLE(tge) as e:
             set_status(con, r["id"], "queued", f"не удалось написать @{user}: {type(e).__name__}")
@@ -299,7 +300,7 @@ def _send_rows(c, con, rows, cfg: dict, stats: dict, errors: list[str], max_now:
         try:
             from . import bot
             title = (json.loads(r["brain"] or "{}").get("title") or r["title"] or "")[:100]
-            bot.send(f"✈️ {'Дополнил в чате с' if more else 'Написал'} @{bot._e(user)} в Telegram: {bot._e(title)}")
+            bot.send(tr("✈️ {p0} @{p1} в Telegram: {p2}", p0=tr('Дополнил в чате с') if more else tr('Написал'), p1=bot._e(user), p2=bot._e(title)))
         except Exception:  # noqa: BLE001
             pass
         time.sleep(random.uniform(20, 60))
@@ -408,7 +409,7 @@ def _reply_incoming(c, con, rows, cfg: dict, stats: dict, errors: list[str]) -> 
     from . import bot, brain
     from .core import in_work_hours
     ok, why = _can_send(con, cfg)
-    if not ok and why == "вне рабочих часов" and not in_work_hours(cfg, "chat_hours_msk"):
+    if not ok and why == tr("вне рабочих часов") and not in_work_hours(cfg, "chat_hours_msk"):
         return   # отвечаем рекрутерам в часы ответов HR (9-21 МСК), первые сообщения — в dm_hours
     chats = []
     for r in rows:
@@ -441,17 +442,14 @@ def _reply_incoming(c, con, rows, cfg: dict, stats: dict, errors: list[str]) -> 
         last_in = ch["history"].rsplit("\n", 1)[-1][-600:]
         if a.get("needs_human"):
             kv_set(con, ch["_key"], "alerted")
-            bot.send(f"🙋 <b>Рекрутер @{bot._e(ch['chat_id'])} — нужен ваш ответ</b>: {bot._e(a.get('why') or '')}\n"
-                     f"{bot._e(ch['vacancy'])}\n\n<i>{bot._e(last_in)}</i>")
+            bot.send(tr("🙋 <b>Рекрутер @{p0} — нужен ваш ответ</b>: {p1}\n{p2}\n\n<i>{p3}</i>", p0=bot._e(ch['chat_id']), p1=bot._e(a.get('why') or ''), p2=bot._e(ch['vacancy']), p3=bot._e(last_in)))
             continue
         if not answer:
             kv_set(con, ch["_key"], "noreply")
             continue
         if not cfg.get("chats", {}).get("auto_reply", True):
             kv_set(con, ch["_key"], "drafted")
-            bot.send(f"✋ <b>Рекрутёр @{bot._e(ch['chat_id'])} ответил в Telegram</b>: {bot._e(ch['vacancy'])}\n\n"
-                     f"<i>{bot._e(last_in)}</i>\n\nЧерновик ответа (отправьте сами в чате с рекрутёром):\n"
-                     f"<pre>{bot._e(answer[:1500])}</pre>")
+            bot.send(tr("✋ <b>Рекрутёр @{p0} ответил в Telegram</b>: {p1}\n\n<i>{p2}</i>\n\nЧерновик ответа (отправьте сами в чате с рекрутёром):\n<pre>{p3}</pre>", p0=bot._e(ch['chat_id']), p1=bot._e(ch['vacancy']), p2=bot._e(last_in), p3=bot._e(answer[:1500])))
             continue
         try:
             c.send_message(ch["chat_id"], answer)
@@ -460,6 +458,5 @@ def _reply_incoming(c, con, rows, cfg: dict, stats: dict, errors: list[str]) -> 
             continue
         kv_set(con, ch["_key"], now_iso())
         stats["dm_replied"] = stats.get("dm_replied", 0) + 1
-        bot.send(f"🤖 <b>Ответил рекрутеру @{bot._e(ch['chat_id'])}</b>: {bot._e(ch['vacancy'])}\n\n"
-                 f"<i>{bot._e(last_in)}</i>\n\n➡️ {bot._e(answer[:900])}")
+        bot.send(tr("🤖 <b>Ответил рекрутеру @{p0}</b>: {p1}\n\n<i>{p2}</i>\n\n➡️ {p3}", p0=bot._e(ch['chat_id']), p1=bot._e(ch['vacancy']), p2=bot._e(last_in), p3=bot._e(answer[:900])))
         time.sleep(random.uniform(20, 60))

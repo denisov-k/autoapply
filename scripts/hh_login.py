@@ -16,6 +16,7 @@ from aa.core import db, kv_get, kv_set, load_env  # noqa: E402
 
 load_env()
 from aa import bot, hh  # noqa: E402
+from aa.i18n import tr  # noqa: E402
 
 CODE_WAIT = 600
 
@@ -25,8 +26,8 @@ def ask_code(prompt: str = "") -> str:
     con = db()
     kv_set(con, "setup_hh_code", "")
     kv_set(con, "await_edit", "w:hh_code")
-    where = "на почту" if "Email" in prompt else "по SMS"
-    bot.send(f"📱 hh отправил код {where}. Пришлите его сюда, сообщение с кодом я удалю. Жду 10 минут.")
+    where = tr("на почту") if "Email" in prompt else tr("по SMS")
+    bot.send(tr("📱 hh отправил код {p0}. Пришлите его сюда, сообщение с кодом я удалю. Жду 10 минут.", p0=where))
     deadline = time.time() + CODE_WAIT
     while time.time() < deadline:
         code = kv_get(con, "setup_hh_code", "")
@@ -51,13 +52,13 @@ class Errors(logging.Handler):
 def main() -> int:
     username = sys.argv[-1] if len(sys.argv) > 2 else ""
     if not username or username == "--bot":
-        bot.send("❌ Не указан телефон или почта для входа в hh. Попробуйте ещё раз: /setup")
+        bot.send(tr("❌ Не указан телефон или почта для входа в hh. Попробуйте ещё раз: /setup"))
         return 1
     builtins.input = ask_code
     errors = Errors()
     logging.getLogger().addHandler(errors)
     t = hh.tool()
-    bot.send("🔑 Вхожу в hh.ru, это до минуты...")
+    bot.send(tr("🔑 Вхожу в hh.ru, это до минуты..."))
     try:
         rc = t.run(["-c", str(hh.HH_CONFIG), "auth", username])
     except Exception as e:  # noqa: BLE001
@@ -65,11 +66,10 @@ def main() -> int:
     if rc in (None, 0) and hh.is_logged_in(hh.tool()):
         kv_set(db(), "hh_login_fails", "0")
         bot.alert_clear("hh_login")
-        bot.send("✅ Вход в hh.ru выполнен. Отклики и ответы HR на hh снова работают.")
+        bot.send(tr("✅ Вход в hh.ru выполнен. Отклики и ответы HR на hh снова работают."))
         return 0
-    why = html.escape(errors.msgs[-1] if errors.msgs else "без подробностей")
-    bot.send(f"❌ Войти в hh не получилось: {why}\nПопробовать ещё раз: /setup. Если hh снова откажет, "
-             "войдите в терминале: <code>hh-applicant-tool -c secrets/hh auth</code>")
+    why = html.escape(errors.msgs[-1] if errors.msgs else tr("без подробностей"))
+    bot.send(tr("❌ Войти в hh не получилось: {p0}\nПопробовать ещё раз: /setup. Если hh снова откажет, войдите в терминале: <code>hh-applicant-tool -c secrets/hh auth</code>", p0=why))
     return 1
 
 

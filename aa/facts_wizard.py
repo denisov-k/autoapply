@@ -18,6 +18,7 @@ import threading
 import httpx
 
 from .core import PROFILE, WORK_DIR, db, kv_get, kv_set
+from .i18n import tr
 
 log = logging.getLogger("aa.facts")
 UPLOAD = WORK_DIR / "cv_upload"
@@ -52,10 +53,7 @@ def facts_is_example() -> bool:
 
 def start() -> None:
     kv_set(db(), "await_edit", "w:fx_cv")
-    _send("👤 <b>О себе</b>. Пришлите резюме файлом (PDF или текст) или напишите о себе одним сообщением: где и кем "
-          "работали, чем занимались, результаты с цифрами, навыки, языки, образование.\n"
-          "Из этого бот составит факты для писем работодателям. Ничего не придумывает: только то, что вы прислали.\n\n"
-          "Отменить: /setup")
+    _send(tr("👤 <b>О себе</b>. Пришлите резюме файлом (PDF или текст) или напишите о себе одним сообщением: где и кем работали, чем занимались, результаты с цифрами, навыки, языки, образование.\nИз этого бот составит факты для писем работодателям. Ничего не придумывает: только то, что вы прислали.\n\nОтменить: /setup"))
 
 
 def on_document(m: dict) -> None:
@@ -65,11 +63,11 @@ def on_document(m: dict) -> None:
     name = re.sub(r"[^\w.\- ]", "_", doc.get("file_name") or "resume")[:80]
     if (doc.get("file_size") or 0) > MAX_BYTES:
         kv_set(db(), "await_edit", "w:fx_cv")
-        _send("Файл больше 15 МБ. Пришлите поменьше или текстом.")
+        _send(tr("Файл больше 15 МБ. Пришлите поменьше или текстом."))
         return
     if not name.lower().endswith((".pdf", ".txt", ".md")):
         kv_set(db(), "await_edit", "w:fx_cv")
-        _send("Пока понимаю PDF и текстовые файлы (.txt, .md). Сохраните резюме в PDF или пришлите текстом.")
+        _send(tr("Пока понимаю PDF и текстовые файлы (.txt, .md). Сохраните резюме в PDF или пришлите текстом."))
         return
     info = bot._api("getFile", file_id=doc["file_id"])
     UPLOAD.mkdir(parents=True, exist_ok=True)
@@ -92,19 +90,18 @@ def on_text(step: str, text: str) -> None:
     elif step == "fx_fix":
         src = kv_get(con, "setup_facts_src", "")
         if not src or not os.path.exists(src):
-            _send("Исходник уже удалён, начните заново: /facts")
+            _send(tr("Исходник уже удалён, начните заново: /facts"))
             return
         threading.Thread(target=_compose, args=(src, text), daemon=True).start()
 
 
 def _compose(src, fix: str) -> None:
     from . import brain
-    _send("⏳ Читаю и составляю факты, это до двух минут.")
+    _send(tr("⏳ Читаю и составляю факты, это до двух минут."))
     con = db()
     example = (PROFILE / "facts.example.md").read_text(encoding="utf-8")
     prev = kv_get(con, "setup_facts_draft", "") or ""
-    extra = (f"\n===== Предыдущий вариант =====\n{prev}\n\n===== Ответ или поправка кандидата =====\n{fix}\n"
-             "Учти это (ответы на вопросы — тоже факты), остальное оставь как было." if fix else "")
+    extra = (tr("\n===== Предыдущий вариант =====\n{p0}\n\n===== Ответ или поправка кандидата =====\n{p1}\nУчти это (ответы на вопросы — тоже факты), остальное оставь как было.", p0=prev, p1=fix) if fix else "")
     try:
         data = brain._extract_json(brain._claude(
             COMPOSE.format(path=src, extra="", example=example, fix=extra), "facts", timeout=600, tools="Read"))
@@ -112,31 +109,31 @@ def _compose(src, fix: str) -> None:
         if not text:
             raise ValueError("пустой ответ")
     except Exception as e:  # noqa: BLE001
-        _send(f"❌ Не получилось составить факты ({type(e).__name__}). Попробуйте ещё раз: /facts")
+        _send(tr("❌ Не получилось составить факты ({p0}). Попробуйте ещё раз: /facts", p0=type(e).__name__))
         return
     kv_set(con, "setup_facts_draft", text)
     kv_set(con, "setup_facts_lang", (data.get("lang") or "")[:2].lower())
     qs = [q for q in data.get("questions") or [] if isinstance(q, str) and q.strip()][:3]
-    tail = ("\n\n<b>Чтобы письма были сильнее</b> (необязательно), ответьте через «Поправить»:\n"
+    tail = (tr("\n\n<b>Чтобы письма были сильнее</b> (необязательно), ответьте через «Поправить»:\n")
             + "\n".join(f"• {html.escape(q)}" for q in qs)) if qs else ""
-    _send("👤 <b>Факты для писем</b> (profile/facts.md):\n\n<pre>" + html.escape(text[:3300]) + "</pre>" + tail,
-          [[("✅ Сохранить", "w:fx_save:"), ("✏️ Поправить", "w:fx_fix:"), ("Отмена", "w:fx_cancel:")]])
+    _send(tr("👤 <b>Факты для писем</b> (profile/facts.md):\n\n<pre>") + html.escape(text[:3300]) + "</pre>" + tail,
+          [[(tr("✅ Сохранить"), "w:fx_save:"), (tr("✏️ Поправить"), "w:fx_fix:"), (tr("Отмена"), "w:fx_cancel:")]])
 
 
 def on_button(action: str) -> str:
     con = db()
     if action == "fx_fix":
         kv_set(con, "await_edit", "w:fx_fix")
-        _send("✏️ Напишите поправку или ответы на вопросы одним сообщением.")
+        _send(tr("✏️ Напишите поправку или ответы на вопросы одним сообщением."))
         return ""
     if action == "fx_cancel":
         kv_set(con, "setup_facts_draft", "")
         _cleanup(con)
-        return "отменено, факты не изменились"
+        return tr("отменено, факты не изменились")
     if action == "fx_save":
         draft = kv_get(con, "setup_facts_draft", "")
         if not draft:
-            return "черновик уже не действует: /facts"
+            return tr("черновик уже не действует: /facts")
         p = PROFILE / "facts.md"
         if p.exists():
             p.with_suffix(".md.bak").write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
@@ -145,17 +142,17 @@ def on_button(action: str) -> str:
         from . import profiles
         profiles.save_active(con)
         note = _offer_resume(con)
-        _send("✅ Факты сохранены: письма работодателям бот пишет только по ним." + note)
-        return "сохранено"
+        _send(tr("✅ Факты сохранены: письма работодателям бот пишет только по ним.") + note)
+        return tr("сохранено")
     if action == "fx_resume":
         src, lang = kv_get(con, "setup_facts_src", ""), kv_get(con, "setup_facts_lang", "") or "ru"
         if src and os.path.exists(src) and src.lower().endswith(".pdf"):
             dst = PROFILE / ("resume.pdf" if lang == "ru" else f"resume_{lang}.pdf")
             shutil.copy2(src, dst)
             _cleanup(con)
-            _send(f"📎 Резюме сохранено как profile/{dst.name}: его бот прикладывает к письмам на этом языке.")
-            return "сохранено"
-        return "файл уже удалён"
+            _send(tr("📎 Резюме сохранено как profile/{p0}: его бот прикладывает к письмам на этом языке.", p0=dst.name))
+            return tr("сохранено")
+        return tr("файл уже удалён")
     return ""
 
 
@@ -164,8 +161,8 @@ def _offer_resume(con) -> str:
     from .tg_dm import resume_files
     src, lang = kv_get(con, "setup_facts_src", ""), kv_get(con, "setup_facts_lang", "") or "ru"
     if src.lower().endswith(".pdf") and os.path.exists(src) and lang not in resume_files():
-        _send(f"У бота нет резюме на этом языке ({lang}). Прикладывать этот PDF к письмам и формам?",
-              [[("📎 Да, сохранить", "w:fx_resume:"), ("Нет", "w:fx_cancel:")]])
+        _send(tr("У бота нет резюме на этом языке ({p0}). Прикладывать этот PDF к письмам и формам?", p0=lang),
+              [[(tr("📎 Да, сохранить"), "w:fx_resume:"), (tr("Нет"), "w:fx_cancel:")]])
         return ""
     _cleanup(con)
     return ""

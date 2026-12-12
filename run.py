@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aa import bot, brain, filters  # noqa: E402
+from aa.i18n import N_, tr  # noqa: E402
 from aa.core import (ROOT, Vacancy, apply_route, db, hh_link_id, in_work_hours, load_config, load_env, log_incident, now_iso,  # noqa: E402
                      set_status, setup_logging, upsert_vacancy)
 from aa.report import incidents_text, stats_text  # noqa: E402
@@ -114,11 +115,11 @@ def prefilter_and_enrich(cfg: dict, stats: dict, hh_tool) -> None:
         kept = triage.keep(cands)
         if kept is None:
             kept = {v.id for v in cands if filters.prefilter(v, cfg)[0]}
-            stats["triage"] = "регулярка (модель не ответила)"
+            stats["triage"] = tr("регулярка (модель не ответила)")
         for v in cands:
             if v.id not in kept:
                 set_status(con, v.id, "filtered", "роль не подходит (по названию)")
-        stats["triage_kept"] = f"{len(kept)} из {len(cands)}"
+        stats["triage_kept"] = tr("{p0} из {p1}", p0=len(kept), p1=len(cands))
         cands = [v for v in cands if v.id in kept]
     for v in cands:
         try:
@@ -222,7 +223,7 @@ def apply_with_test(hh_tool, v: Vacancy, resume_id: str, letter: str, errors: li
         return hh.submit_test(hh_tool, payload, questions, answers, referer)
     except Exception as e:  # noqa: BLE001
         log.warning("test %s: %s", v.id, e)
-        return f"error:тест: {str(e)[:150]}"
+        return tr("error:тест: {p0}", p0=str(e)[:150])
 
 
 def act(cfg: dict, stats: dict, errors: list[str], hh_tool, dry: bool) -> None:
@@ -357,7 +358,7 @@ def push_queue(cfg: dict, stats: dict) -> None:
     new = con.execute("SELECT id FROM vacancies WHERE status='queued' AND source!='hh' AND tg_message_id IS NULL").fetchall()
     sent = 0
     if new:
-        mid = bot.send_menu(f"🆕 Новых в очереди: {len(new)}\n")
+        mid = bot.send_menu(tr("🆕 Новых в очереди: {p0}\n", p0=len(new)))
         if mid:
             con.executemany("UPDATE vacancies SET tg_message_id=? WHERE id=?", [(mid, r["id"]) for r in new])
             con.commit()
@@ -382,8 +383,8 @@ def chats(stats: dict, errors: list[str], hh_tool, dry: bool) -> None:
         from aa.core import kv_get, kv_set
         if time.time() - float(kv_get(con, "chats_fail_alert", "0") or 0) > 6 * 3600:
             kv_set(con, "chats_fail_alert", str(time.time()))
-            bot.send("🚨 <b>Автоответы HR на hh не работают</b>: " + bot._e(str(e)[:300])
-                     + ". Переписки копятся без ответа, напишите Claude в бот или в терминал.")
+            bot.send(tr("🚨 <b>Автоответы HR на hh не работают</b>: ") + bot._e(str(e)[:300])
+                     + tr(". Переписки копятся без ответа, напишите Claude в бот или в терминал."))
         return
     fresh = [c for c in pending if not con.execute(
         "SELECT 1 FROM chat_replies WHERE chat_id=? AND message_id=?", (c["chat_id"], c["message_id"])).fetchone()]
@@ -420,7 +421,7 @@ def chats(stats: dict, errors: list[str], hh_tool, dry: bool) -> None:
             queue_form(a["form_url"], f"{c['vacancy']} — {c['company']}")
         if bool(a.get("needs_human")) or dry:
             save(c, answer, "alerted")
-            alert_chat(hh_tool, c, f"🙋 <b>Нужен ваш ответ</b>: {bot._e(a.get('why') or '')}")
+            alert_chat(hh_tool, c, tr("🙋 <b>Нужен ваш ответ</b>: {p0}", p0=bot._e(a.get('why') or '')))
             continue
         if not answer:
             save(c, "", "noreply")      # автоответ «изучим резюме» и т.п.
@@ -431,7 +432,7 @@ def chats(stats: dict, errors: list[str], hh_tool, dry: bool) -> None:
             row = con.execute("SELECT * FROM chat_replies WHERE chat_id=? AND message_id=?",
                               (c["chat_id"], c["message_id"])).fetchone()
             body, buttons = bot.chat_card(row)
-            bot.send(f"✋ <b>Ответ HR на подтверждение</b> · {bot._e(c['company'])}\n" + body, buttons)
+            bot.send(tr("✋ <b>Ответ HR на подтверждение</b> · {p0}\n", p0=bot._e(c['company'])) + body, buttons)
             stats["chats_pending"] = stats.get("chats_pending", 0) + 1
             continue
         try:
@@ -440,8 +441,7 @@ def chats(stats: dict, errors: list[str], hh_tool, dry: bool) -> None:
             auto += 1
             if not c["is_bot"]:
                 last = c["history"].rsplit("\n", 1)[-1][-600:]
-                bot.send(f"🤖 <b>Ответил HR</b>: {bot._e(c['vacancy'])} — {bot._e(c['company'])}\n\n"
-                         f"<i>{bot._e(last)}</i>\n\n➡️ {bot._e(answer[:900])}")
+                bot.send(tr("🤖 <b>Ответил HR</b>: {p0} — {p1}\n\n<i>{p2}</i>\n\n➡️ {p3}", p0=bot._e(c['vacancy']), p1=bot._e(c['company']), p2=bot._e(last), p3=bot._e(answer[:900])))
         except Exception as e:  # noqa: BLE001
             if "no_invitation" in str(e) or "not_allowed" in str(e):
                 save(c, answer, "noreply")   # после отказа hh не даёт писать: молча пропускаем
@@ -459,18 +459,16 @@ def queue_form(url: str, title: str) -> None:
     if not any(x["url"] == url for x in q):
         q.append({"url": url, "title": title, "at": now_iso(), "done": False})
         p.write_text(json.dumps(q, ensure_ascii=False, indent=1), encoding="utf-8")
-        bot.send(f"📝 HR прислал анкету: {bot._e(title)}\nДобавил в очередь на заполнение в Chrome, список по /forms.")
+        bot.send(tr("📝 HR прислал анкету: {p0}\nДобавил в очередь на заполнение в Chrome, список по /forms.", p0=bot._e(title)))
 
 
 def alert_chat(hh_tool, c: dict, head: str) -> None:
     from aa import hh
     link = hh.chat_link(hh_tool, c["chat_id"])
     last = c["history"].rsplit("\n", 1)[-1] if c["history"] else ""
-    text = (f"{head}\n<b>{bot._e(c['vacancy'])}</b> — {bot._e(c['company'])}\n\n"
-            f"<i>{bot._e(last[-1200:])}</i>\n\n💬 <a href=\"{bot._e(link)}\">Открыть чат</a> · "
-            f"<a href=\"https://hh.ru/applicant/negotiations\">Все отклики</a>")
+    text = (tr("{p0}\n<b>{p1}</b> — {p2}\n\n<i>{p3}</i>\n\n💬 <a href=\"{p4}\">Открыть чат</a> · <a href=\"https://hh.ru/applicant/negotiations\">Все отклики</a>", p0=head, p1=bot._e(c['vacancy']), p2=bot._e(c['company']), p3=bot._e(last[-1200:]), p4=bot._e(link)))
     key = f"{c['chat_id']}:{c['message_id']}"
-    bot.send(text, [[("✍️ Черновик ответа", f"c:draft:{key}"), ("👌 Отвечу сам", f"c:skip:{key}")]])
+    bot.send(text, [[(tr("✍️ Черновик ответа"), f"c:draft:{key}"), (tr("👌 Отвечу сам"), f"c:skip:{key}")]])
 
 
 # ---------------------------------------------------------------- 6. статусы откликов hh
@@ -497,10 +495,7 @@ def track(stats: dict, errors: list[str], hh_tool) -> None:
                 changed[key] += 1
             if state in invited:
                 v = n.get("vacancy") or {}
-                bot.send(f"🎉 <b>Приглашение на собеседование!</b>\n<b>{bot._e(v.get('name'))}</b> — "
-                         f"{bot._e((v.get('employer') or {}).get('name'))}\n\n"
-                         f"🔗 <a href=\"{bot._e(v.get('alternate_url'))}\">Вакансия</a> · "
-                         f"<a href=\"https://hh.ru/applicant/negotiations\">Отклики и чат</a>")
+                bot.send(tr("🎉 <b>Приглашение на собеседование!</b>\n<b>{p0}</b> — {p1}\n\n🔗 <a href=\"{p2}\">Вакансия</a> · <a href=\"https://hh.ru/applicant/negotiations\">Отклики и чат</a>", p0=bot._e(v.get('name')), p1=bot._e((v.get('employer') or {}).get('name')), p2=bot._e(v.get('alternate_url'))))
         con.commit()
     except Exception as e:  # noqa: BLE001
         errors.append(f"статусы hh: {e}")
@@ -523,12 +518,11 @@ def hh_login_ok(t) -> bool:
     n = int(kv_get(con, "hh_login_fails", "0") or 0) + 1
     kv_set(con, "hh_login_fails", str(n))
     if n >= 2:
-        bot.alert_once("hh_login", "🔑 <b>Слетел вход в hh.ru</b>. Отклики, ответы HR и напоминания на hh остановлены. "
-                                   "Войти заново: /setup → «Войти в hh», код из SMS пришлёте сюда.")
+        bot.alert_once("hh_login", tr("🔑 <b>Слетел вход в hh.ru</b>. Отклики, ответы HR и напоминания на hh остановлены. Войти заново: /setup → «Войти в hh», код из SMS пришлёте сюда."))
     return False
 
 
-CHANNELS = (("hh", "hh"), ("Telegram", "tg"), ("Сайты", None))   # None = все остальные источники
+CHANNELS = (("hh", "hh"), ("Telegram", "tg"), (N_("Сайты"), None))   # None = все остальные источники
 
 
 def summary(stats: dict, errors: list[str], dry: bool, took: float) -> str:
@@ -549,34 +543,33 @@ def summary(stats: dict, errors: list[str], dry: bool, took: float) -> str:
         found = new.get(src, 0) if src else sum(v for k, v in new.items() if k not in ("hh", "tg"))
         fit = con.execute(f"SELECT count(*) FROM vacancies WHERE {cond(src)} AND found_at>=? AND status IN {good}", arg + (start,)).fetchone()[0]
         sent = con.execute(f"SELECT count(*) FROM vacancies WHERE {cond(src)} AND applied_at>=? AND status IN ('applied','done')", arg + (start,)).fetchone()[0]
-        rows.append((name, found, fit, sent))
-    table = ["Канал     Новых Подошло Ушло   "] + [f"{n:<9}{f:>6}{g:>8}{s_:>5}" for n, f, g, s_ in rows]
-    table.append(f"{'Итого':<9}{sum(r[1] for r in rows):>6}{sum(r[2] for r in rows):>8}{sum(r[3] for r in rows):>5}")
-    lines = [f"🤖 <b>autoapply{' (DRY-RUN)' if dry else ''}</b> · {msk} · {max(1, int(took // 60))} мин", "<pre>" + "\n".join(table) + "</pre>"]
+        rows.append((tr(name), found, fit, sent))
+    table = [tr("Канал     Новых Подошло Ушло   ")] + [f"{n:<9}{f:>6}{g:>8}{s_:>5}" for n, f, g, s_ in rows]
+    table.append(f"{tr("Итого"):<9}{sum(r[1] for r in rows):>6}{sum(r[2] for r in rows):>8}{sum(r[3] for r in rows):>5}")
+    lines = [tr("🤖 <b>autoapply{p0}</b> · {p1} · {p2} мин", p0=' (DRY-RUN)' if dry else '', p1=msk, p2=max(1, int(took // 60))), "<pre>" + "\n".join(table) + "</pre>"]
     wait = []
     q = con.execute("SELECT rowid,* FROM vacancies WHERE status='queued' AND source!='hh'").fetchall()
     if q:
         from collections import Counter
         by = Counter(apply_route(r) for r in q)
-        parts = [f"{label} {by[k]}" for k, label in (("dm", "личка"), ("form", "формы"), ("email", "почта"), ("hh", "уйдут через hh"), ("none", "без контакта")) if by[k]]
+        parts = [f"{label} {by[k]}" for k, label in (("dm", tr("личка")), ("form", tr("формы")), ("email", tr("почта")), ("hh", tr("уйдут через hh")), ("none", tr("без контакта"))) if by[k]]
         fresh = stats.get("cards_sent", 0)
-        wait.append(f"📥 Очередь: {len(q)}" + (f" (новых {fresh})" if fresh else "") + f" · {', '.join(parts)} · /queue")
+        wait.append(tr("📥 Очередь: {p0}", p0=len(q)) + (tr(" (новых {p0})", p0=fresh) if fresh else "") + f" · {', '.join(parts)} · /queue")
     drafts = con.execute("SELECT count(*) FROM chat_replies WHERE status='pending'").fetchone()[0]
     if drafts:
-        wait.append(f"💬 Ответы HR на подтверждение: {drafts}")
+        wait.append(tr("💬 Ответы HR на подтверждение: {p0}", p0=drafts))
     if stats.get("chats_need_you"):
         items = "\n".join(f"   • {bot._e(x)}" for x in stats["chats_need_you"][:10])
-        wait.append("🙋 Ответить самому в чатах hh (https://hh.ru/applicant/negotiations):\n" + items)
-    lines.append("\n<b>Ждёт вас</b>\n" + ("\n".join(wait) if wait else "ничего"))
+        wait.append(tr("🙋 Ответить самому в чатах hh (https://hh.ru/applicant/negotiations):\n") + items)
+    lines.append(tr("\n<b>Ждёт вас</b>\n") + ("\n".join(wait) if wait else tr("ничего")))
 
     st = dict(con.execute("SELECT hh_state, count(*) FROM vacancies WHERE hh_state IS NOT NULL GROUP BY 1").fetchall())
     news = ""
     if stats.get("hh_new_invitations") or stats.get("hh_new_discards"):
-        news = f" (за прогон: +{stats.get('hh_new_invitations', 0)} приглаш., +{stats.get('hh_new_discards', 0)} отказ.)"
-    lines.append(f"\n<b>Ответы на hh</b>\nБез ответа {st.get('response', 0)} · приглашений "
-                 f"{st.get('invitation', 0) + st.get('interview', 0)} · отказов {st.get('discard', 0)}{news}")
+        news = tr(" (за прогон: +{p0} приглаш., +{p1} отказ.)", p0=stats.get('hh_new_invitations', 0), p1=stats.get('hh_new_discards', 0))
+    lines.append(tr("\n<b>Ответы на hh</b>\nБез ответа {p0} · приглашений {p1} · отказов {p2}{p3}", p0=st.get('response', 0), p1=st.get('invitation', 0) + st.get('interview', 0), p2=st.get('discard', 0), p3=news))
     if errors:
-        lines.append("\n⚠️ <b>Проблемы</b>\n" + "\n".join(f"• {bot._e(e)}" for e in errors[:12]))
+        lines.append(tr("\n⚠️ <b>Проблемы</b>\n") + "\n".join(f"• {bot._e(e)}" for e in errors[:12]))
     return "\n".join(lines)
 
 
@@ -737,7 +730,7 @@ def forms_mark(item_id: str, done: bool) -> str:
         con = db()
         row = con.execute("SELECT id FROM vacancies WHERE rowid=?", (item_id[1:],)).fetchone()
         if not row:
-            return "не найдено"
+            return tr("не найдено")
         if done:
             set_status(con, row["id"], "done", "форма отправлена из Chrome", applied_at=now_iso())
         else:
@@ -751,7 +744,7 @@ def forms_mark(item_id: str, done: bool) -> str:
             q[i]["result"] = "sent" if done else "skipped"
             FORMS_QUEUE.write_text(json.dumps(q, ensure_ascii=False, indent=1), encoding="utf-8")
             return "ok"
-    return "не найдено"
+    return tr("не найдено")
 
 
 def main() -> None:

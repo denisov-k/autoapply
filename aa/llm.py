@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .core import ROOT, WORK_DIR
+from .i18n import tr
 
 log = logging.getLogger("aa.llm")
 _AUTH_RE = re.compile(r"/login|log ?in|logged out|not authenticated|authenticat|unauthori[sz]ed|\b401\b|invalid api key|oauth|token.{0,20}expired", re.I)
@@ -51,11 +52,9 @@ def health(failed: bool, text: str) -> None:
             bot.alert_clear("claude_login")
             bot.alert_clear("claude_limit")
         elif _AUTH_RE.search(text):
-            bot.alert_once("claude_login", "🔑 <b>Слетел вход в Claude на сервере</b>. Оценка вакансий, письма и ответы HR "
-                                           "остановлены. Нужно войти заново: claude → /login в терминале сервера.")
+            bot.alert_once("claude_login", tr("🔑 <b>Слетел вход в Claude на сервере</b>. Оценка вакансий, письма и ответы HR остановлены. Нужно войти заново: claude → /login в терминале сервера."))
         elif _LIMIT_RE.search(text):
-            bot.alert_once("claude_limit", "⏳ <b>Кончились лимиты Claude</b>. Прогоны продолжатся, когда лимиты обновятся. "
-                                           "Если повторяется, можно перевести оценку вакансий на Sonnet.", hours=12)
+            bot.alert_once("claude_limit", tr("⏳ <b>Кончились лимиты Claude</b>. Прогоны продолжатся, когда лимиты обновятся. Если повторяется, можно перевести оценку вакансий на Sonnet."), hours=12)
     except Exception:  # noqa: BLE001
         log.exception("claude health alert")
 
@@ -69,7 +68,7 @@ def run(prompt: str, tag: str, *, timeout: int = 1200, tools: str | list[str] | 
     if not path:
         if check:
             raise LLMError("claude CLI не найден в PATH")
-        return Result(False, error="claude CLI не найден в PATH")
+        return Result(False, error=tr("claude CLI не найден в PATH"))
     cmd = [path, "-p", "--output-format", "json"]
     if cont:
         cmd.append("--continue")

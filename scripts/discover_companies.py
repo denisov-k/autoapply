@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aa import bot  # noqa: E402
 from aa.boards import ATS_FEED, ATS_LINE, AtsTitle, ats_feed  # noqa: E402
 from aa.core import ROOT, db, kv_get, kv_set, load_config, load_env  # noqa: E402
+from aa.i18n import tr  # noqa: E402
 
 log = logging.getLogger("aa.discover_companies")
 VACANCY_BUDGET = 100   # подходящих вакансий от новых компаний за неделю (~7 вызовов Claude на оценку)
@@ -182,16 +183,16 @@ def main() -> None:
     if added:
         text = p.read_text(encoding="utf-8") if p.exists() else ""
         if "# Найдено автоматически" not in text:
-            text = text.rstrip("\n") + "\n\n# Найдено автоматически\n"
-        lines = [f"{it['ats']}:{it['slug']:<22} # {it['name']} (добавлено {date.today().isoformat()})" for it, _, _ in added]
+            text = text.rstrip("\n") + tr("\n\n# Найдено автоматически\n")
+        lines = [tr("{p0}:{p1:<22} # {p2} (добавлено {p3})", p0=it['ats'], p1=it['slug'], p2=it['name'], p3=date.today().isoformat()) for it, _, _ in added]
         shutil.copyfile(p, p.with_suffix(".txt.bak")) if p.exists() else None
         tmp = p.with_suffix(".tmp")
         tmp.write_text(text.rstrip("\n") + "\n" + "\n".join(lines) + "\n", encoding="utf-8")
         tmp.replace(p)
-        bot.send("🏢 <b>Новые компании для откликов через сайт</b>: " + ", ".join(
+        bot.send(tr("🏢 <b>Новые компании для откликов через сайт</b>: ") + ", ".join(
             f"{bot._e(it['name'])} ({fit})" for it, _, fit in added)
-            + f"\nПодходящих вакансий: {sum(f for _, _, f in added)}. Всего компаний: {len(have) + len(added)}."
-            + (f" Ждут следующей недели: {len(pending)}." if pending else ""))
+            + tr("\nПодходящих вакансий: {p0}. Всего компаний: {p1}.", p0=sum(f for _, _, f in added), p1=len(have) + len(added))
+            + (tr(" Ждут следующей недели: {p0}.", p0=len(pending)) if pending else ""))
 
 
 if __name__ == "__main__":

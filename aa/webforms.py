@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from . import boards, bot, mail
 from .core import EMAIL_RE, ROOT, db, load_config, now_iso, set_status
+from .i18n import N_, tr
 
 log = logging.getLogger("aa.webforms")
 SHOTS = ROOT / "work" / "forms"
@@ -65,13 +66,13 @@ def _uploads() -> dict[str, str]:
 
 def _contacts() -> str:
     lines = []
-    for k, label in (("SMTP_NAME_EN", "Имя латиницей"), ("SMTP_NAME_RU", "Имя кириллицей")):
+    for k, label in (("SMTP_NAME_EN", tr("Имя латиницей")), ("SMTP_NAME_RU", tr("Имя кириллицей"))):
         if os.environ.get(k):
             lines.append(f"{label}: {os.environ[k]}")
     mail = os.environ.get("SMTP_FROM") or os.environ.get("SMTP_USER")
     if mail:
-        lines.append(f"Почта: {mail}")
-    return "\n".join(lines) or "нет (спросить владельца)"
+        lines.append(tr("Почта: {p0}", p0=mail))
+    return "\n".join(lines) or tr("нет (спросить владельца)")
 
 
 def _site_login(cmd: str, site: str) -> bool:
@@ -95,11 +96,9 @@ def _ensure_login(site: str, cache: dict, dry: bool = False) -> bool:
     if ok:
         bot.alert_clear(f"login_{site}")
     elif site in AUTO_LOGIN:
-        bot.alert_once(f"login_{site}", f"🔑 Не получилось войти в {site} с сервера (вход по коду). Формы {site} пока "
-                                       "остаются для Chrome. Проверьте почту в .env (scripts/mail_setup.py) или напишите Claude.", hours=24)
+        bot.alert_once(f"login_{site}", tr("🔑 Не получилось войти в {p0} с сервера (вход по коду). Формы {p1} пока остаются для Chrome. Проверьте почту в .env (scripts/mail_setup.py) или напишите Claude.", p0=site, p1=site), hours=24)
     else:
-        bot.alert_once(f"login_{site}", f"🔑 Нет входа в {site} в браузере сервера, эти формы остаются для Chrome. "
-                                       "Войти: скажите Claude «войди в Хабр на сервере».", hours=72)
+        bot.alert_once(f"login_{site}", tr("🔑 Нет входа в {p0} в браузере сервера, эти формы остаются для Chrome. Войти: скажите Claude «войди в Хабр на сервере».", p0=site), hours=72)
     return ok
 
 
@@ -107,20 +106,20 @@ def _prompt(r, dry: bool, files: dict[str, str]) -> str:
     from . import brain
     from .owner import ANSWERS
     ex = _extra(r)
-    answers = ANSWERS.read_text(encoding="utf-8") if ANSWERS.exists() else "(пока пусто)"
+    answers = ANSWERS.read_text(encoding="utf-8") if ANSWERS.exists() else tr("(пока пусто)")
     item = {"id": f"v{r['rowid']}", "company": r["company"], "title": r["title"], "url": r["url"],
             "apply_url": ex.get("apply_url") or r["url"], "lang": r["lang"], "location": r["location"],
             "source": r["source"], "letter": r["letter"] or ""}
     return (
         (ROOT / "prompts" / "server_forms.md").read_text(encoding="utf-8")
-        + f"\n\n===== Режим =====\n{'ПРОБНЫЙ: форму НЕ отправлять, владельца не спрашивать' if dry else 'БОЕВОЙ: отправить форму'}\n"
-        + ("ПРОВЕРКА ЗАПОЛНЕНИЯ: пункт 3 (подходит ли вакансия) пропусти, заполни форму целиком.\n"
+        + tr("\n\n===== Режим =====\n{p0}\n", p0='ПРОБНЫЙ: форму НЕ отправлять, владельца не спрашивать' if dry else 'БОЕВОЙ: отправить форму')
+        + (tr("ПРОВЕРКА ЗАПОЛНЕНИЯ: пункт 3 (подходит ли вакансия) пропусти, заполни форму целиком.\n")
            if dry and os.environ.get("AA_FORMS_FORCE") else "")
-        + f"\n===== Вакансия =====\n{json.dumps(item, ensure_ascii=False, indent=1)}\n"
-        + f"\n===== Описание вакансии (из базы, может быть неполным) =====\n{(r['description'] or '')[:3000]}\n"
-        + f"\n===== Контакты =====\n{_contacts()}\n"
-        + "\n===== Файлы =====\n" + "".join(f"резюме, язык {k}: {v}\n" for k, v in files.items())
-        + f"\n===== answers.md (ответы владельца) =====\n{answers}\n\n{brain._profile()}\n")
+        + tr("\n===== Вакансия =====\n{p0}\n", p0=json.dumps(item, ensure_ascii=False, indent=1))
+        + tr("\n===== Описание вакансии (из базы, может быть неполным) =====\n{p0}\n", p0=(r['description'] or '')[:3000])
+        + tr("\n===== Контакты =====\n{p0}\n", p0=_contacts())
+        + tr("\n===== Файлы =====\n") + "".join(tr("резюме, язык {p0}: {p1}\n", p0=k, p1=v) for k, v in files.items())
+        + tr("\n===== answers.md (ответы владельца) =====\n{p0}\n\n{p1}\n", p0=answers, p1=brain._profile()))
 
 
 def _mcp_config() -> str:
@@ -159,9 +158,9 @@ def _claude(prompt: str, tag: str, timeout: int) -> dict:
     try:
         res = brain._extract_json(r.text)
     except Exception:  # noqa: BLE001
-        return {"status": "error", "reason": "в ответе Claude нет JSON"}
+        return {"status": "error", "reason": tr("в ответе Claude нет JSON")}
     if not isinstance(res, dict):
-        return {"status": "error", "reason": "ответ не объект"}
+        return {"status": "error", "reason": tr("ответ не объект")}
     res["cost"] = r.cost
     return res
 
@@ -229,14 +228,14 @@ def run(dry: bool = False, limit: int | None = None, only: str = "") -> list[dic
                 continue
             site = LOGIN_SITES.get(_host(url)) or LOGIN_SITES.get(_host(r["url"]))
             if site and not _ensure_login(site, logins, dry):
-                results.append({"id": f"v{r['rowid']}", "status": "login", "reason": f"нет входа в {site}",
+                results.append({"id": f"v{r['rowid']}", "status": "login", "reason": tr("нет входа в {p0}", p0=site),
                                 "company": r["company"], "title": r["title"]})
                 continue
             t0 = time.time()
             try:
                 res = _claude(_prompt(r, dry, files), f"v{r['rowid']}", timeout=int(_cfg().get("timeout", 1500)))
             except subprocess.TimeoutExpired:
-                res = {"status": "error", "reason": "не уложился по времени"}
+                res = {"status": "error", "reason": tr("не уложился по времени")}
             res.update(id=f"v{r['rowid']}", company=r["company"], title=r["title"], took=int(time.time() - t0))
             results.append(res)
             if not dry:
@@ -277,22 +276,22 @@ def _apply(con, r, res: dict) -> None:
         _save_extra(con, r["id"], ex)
 
 
-LABEL = {"platform": "🏢 отклик на площадке, отправьте сами", "submitted": "📨 отправлено", "already": "✔️ отклик уже был", "closed": "🚫 закрыта", "unsuitable": "⏭ не подошла",
-         "captcha": "🧩 капча, в Chrome", "blocked": "🛡 защита от ботов, в Chrome", "login": "🔑 нужен вход, в Chrome",
-         "no_form": "✉️ без формы, вручную", "email": "📧 по почте", "need_owner": "❓ жду ваш ответ", "error": "⚠️ ошибка"}
+LABEL = {"platform": N_("🏢 отклик на площадке, отправьте сами"), "submitted": N_("📨 отправлено"), "already": N_("✔️ отклик уже был"), "closed": N_("🚫 закрыта"), "unsuitable": N_("⏭ не подошла"),
+         "captcha": N_("🧩 капча, в Chrome"), "blocked": N_("🛡 защита от ботов, в Chrome"), "login": N_("🔑 нужен вход, в Chrome"),
+         "no_form": N_("✉️ без формы, вручную"), "email": N_("📧 по почте"), "need_owner": N_("❓ жду ваш ответ"), "error": N_("⚠️ ошибка")}
 
 
 def _report(results: list[dict]) -> None:
     for res in results:
         if res.get("status") == "submitted":
             shot = SHOTS / Path(res.get("screenshot") or "").name if res.get("screenshot") else None
-            cap = f"📨 <b>Отправил форму</b>: {bot._e(res['title'])} — {bot._e(res['company'])}"
+            cap = tr("📨 <b>Отправил форму</b>: {p0} — {p1}", p0=bot._e(res['title']), p1=bot._e(res['company']))
             if shot and shot.is_file():
                 bot.send_photo(shot.read_bytes(), cap, html_caption=True)
             else:
                 bot.send(cap)
     rest = [r for r in results if r.get("status") != "submitted"]
     if rest:
-        bot.send("📝 <b>Формы с сервера</b>\n" + "\n".join(
-            f"• {LABEL.get(r.get('status'), r.get('status'))}: {bot._e(r['title'][:60])} — {bot._e(r['company'])}"
+        bot.send(tr("📝 <b>Формы с сервера</b>\n") + "\n".join(
+            f"• {tr(LABEL.get(r.get('status')) or r.get('status') or '')}: {bot._e(r['title'][:60])} — {bot._e(r['company'])}"
             + (f" ({bot._e(r.get('reason', '')[:120])})" if r.get("reason") else "") for r in rest))

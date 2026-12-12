@@ -13,32 +13,30 @@ import time
 from datetime import date
 
 from .core import ROOT, db, kv_get, kv_set
+from .i18n import tr
 
 ANSWERS = ROOT / "profile" / "answers.md"
 SKIP_RE = re.compile(r"^\s*(пропусти\w*|skip|не отвеча\w*|не знаю)\s*\.?\s*$", re.I)
-HEADER = ("# Ответы на вопросы из форм\n\n"
-          "Claude берёт ответ отсюда, если вопрос в форме тот же по смыслу. В квадратных скобках область:\n"
-          "[везде], страна ([США], [Германия]) или тип вакансии. Ответ действует только в своей области.\n"
-          "Файл можно править руками.\n\n")
+HEADER = ("# Ответы на вопросы из форм\n\nClaude берёт ответ отсюда, если вопрос в форме тот же по смыслу. В квадратных скобках область:\n[везде], страна ([США], [Германия]) или тип вакансии. Ответ действует только в своей области.\nФайл можно править руками.\n\n")
 
 
-def remember(question: str, answer: str, scope: str = "везде") -> None:
+def remember(question: str, answer: str, scope: str = tr("везде")) -> None:
     if not ANSWERS.exists():
         ANSWERS.write_text(HEADER, encoding="utf-8")
     q = " ".join(question.split())
     a = " ".join(answer.split())
     with ANSWERS.open("a", encoding="utf-8") as f:
-        f.write(f"- [{scope or 'везде'}] {q} → {a} ({date.today().isoformat()})\n")
+        f.write(f"- [{scope or tr("везде")}] {q} → {a} ({date.today().isoformat()})\n")
 
 
 def ask(question: str, form: str = "", photo: bytes | None = None, save: bool = True,
-        scope: str = "везде", timeout: int = 540) -> str | None:
+        scope: str = tr("везде"), timeout: int = 540) -> str | None:
     """Спросить владельца и ждать ответ до timeout секунд. None: ответа нет (вопрос остаётся открытым,
     поздний ответ реплаем всё равно запишется). "SKIP": владелец сказал пропустить форму."""
     from . import bot
-    head = f"❓ <b>Вопрос из формы</b>{': ' + bot._e(form) if form else ''}\n\n"
-    tail = ("\n\n<i>Ответьте текстом. Запомню и больше не спрошу. «пропусти»: пропустить эту форму.</i>" if save
-            else "\n\n<i>Ответьте текстом в течение нескольких минут. «пропусти»: пропустить форму.</i>")
+    head = tr("❓ <b>Вопрос из формы</b>{p0}\n\n", p0=': ' + bot._e(form) if form else '')
+    tail = (tr("\n\n<i>Ответьте текстом. Запомню и больше не спрошу. «пропусти»: пропустить эту форму.</i>") if save
+            else tr("\n\n<i>Ответьте текстом в течение нескольких минут. «пропусти»: пропустить форму.</i>"))
     body = head + bot._e(question) + tail
     mid = bot.send_photo(photo, body, html_caption=True) if photo else bot.send(body)
     if not mid:
@@ -76,9 +74,9 @@ def take_reply(con, reply_to: int | None, text: str) -> str | None:
         kv_set(con, "owner_wait", "")
     if SKIP_RE.match(text):
         kv_set(con, f"owner_a:{mid}", "SKIP")
-        return "Ок, эту форму пропускаю."
+        return tr("Ок, эту форму пропускаю.")
     kv_set(con, f"owner_a:{mid}", text)
     if q.get("save"):
-        remember(q["q"], text, q.get("scope") or "везде")
-        return "✅ Записал в answers.md, дальше отвечу сам."
-    return "Принял."
+        remember(q["q"], text, q.get("scope") or tr("везде"))
+        return tr("✅ Записал в answers.md, дальше отвечу сам.")
+    return tr("Принял.")

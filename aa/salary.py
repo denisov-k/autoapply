@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .core import SECRETS, db, kv_get, kv_set
+from .i18n import tr
 
 log = logging.getLogger("aa.salary")
 EVERY_DAYS = 30
@@ -114,7 +115,7 @@ def market(cfg: dict, con=None) -> dict:
             strong.append(rub)
 
     snaps = _snaps(con)
-    src = {mk: "вакансии из поиска" for mk in groups}
+    src = {mk: tr("вакансии из поиска") for mk in groups}
     for mk, sn in snaps.items():
         if len(sn.get("all") or []) > len(groups.get(mk, ([], []))[0]):   # считать по большей выборке
             groups[mk] = (list(sn["all"]), list(sn.get("strong") or []))
@@ -149,12 +150,12 @@ def _apply(con, new: dict) -> None:
 def _lines(fl: dict, m: dict | None = None) -> str:
     out = []
     for mk, f in fl.items():
-        line = f"{mk}: от {_fmt(f.get('base'))}, руководящим от {_fmt(f.get('strong'))}"
+        line = tr("{p0}: от {p1}, руководящим от {p2}", p0=mk, p1=_fmt(f.get('base')), p2=_fmt(f.get('strong')))
         if m and mk in m:
             x = m[mk]
-            line += (f"\n   обычно платят {_fmt(x['median'])}"
-                     + (f", руководящим {_fmt(x['median_strong'])}" if x.get("median_strong") else "")
-                     + f" · вилок {x['n']}, руководящих {x['n_strong']}, {x.get('src') or 'вакансии из поиска'}")
+            line += (tr("\n   обычно платят {p0}", p0=_fmt(x['median']))
+                     + (tr(", руководящим {p0}", p0=_fmt(x['median_strong'])) if x.get("median_strong") else "")
+                     + tr(" · вилок {p0}, руководящих {p1}, {p2}", p0=x['n'], p1=x['n_strong'], p2=x.get('src') or 'вакансии из поиска'))
         out.append(line)
     return "\n".join(out)
 
@@ -244,9 +245,7 @@ def _leaders(titles: list[str]) -> set[int]:
         return set()
     lst = "\n".join(f"{i}. {t}" for i, t in enumerate(titles))
     data = brain._extract_json(brain._claude(
-        "Ниже названия вакансий. Какие из них руководящие роли (руководят людьми, командой или направлением: "
-        "руководитель, head, lead, директор, менеджер команды и т.п.)? Ответь только JSON-списком номеров, "
-        "например [0, 3]. Если таких нет: [].\n\n" + lst, "salary_roles", timeout=300))
+        tr("Ниже названия вакансий. Какие из них руководящие роли (руководят людьми, командой или направлением: руководитель, head, lead, директор, менеджер команды и т.п.)? Ответь только JSON-списком номеров, например [0, 3]. Если таких нет: [].\n\n") + lst, "salary_roles", timeout=300))
     return {int(x) for x in data if str(x).isdigit()} if isinstance(data, list) else set()
 
 
@@ -255,23 +254,23 @@ def snapshot(cfg: dict, country: str, con=None) -> str:
     'need_key': для страны нужен ключ Adzuna."""
     con = con or db()
     if country in HH_AREAS:
-        rows, src = _fetch_hh(cfg, HH_AREAS[country]), "hh.ru за 30 дней"
+        rows, src = _fetch_hh(cfg, HH_AREAS[country]), tr("hh.ru за 30 дней")
     elif country in ADZUNA:
         key = _adzuna_key()
         if not key:
             return "need_key"
         if not _queries(cfg, True):
-            return f"{country}: нужны поисковые запросы на английском, [salary] queries в config.toml"
-        rows, src = _fetch_adzuna(cfg, country, key), "Adzuna за 4 месяца"
+            return tr("{p0}: нужны поисковые запросы на английском, [salary] queries в config.toml", p0=country)
+        rows, src = _fetch_adzuna(cfg, country, key), tr("Adzuna за 4 месяца")
     else:
-        return f"{country}: источника зарплат по этой стране нет, порог появится, когда наберутся вакансии из поиска."
+        return tr("{p0}: источника зарплат по этой стране нет, порог появится, когда наберутся вакансии из поиска.", p0=country)
     lead = _leaders([t for t, _ in rows]) if len(rows) >= MIN_SAMPLE else set()
     snaps = _snaps(con)
     snaps[country] = {"all": [r for _, r in rows], "strong": [r for i, (_, r) in enumerate(rows) if i in lead],
                       "at": time.time(), "src": src}
     kv_set(con, "salary_snap", json.dumps(snaps))
     if len(rows) < MIN_SAMPLE:
-        return f"{country}: вакансий с вилкой мало ({len(rows)}, нужно {MIN_SAMPLE}), порог появится по мере поиска."
+        return tr("{p0}: вакансий с вилкой мало ({p1}, нужно {p2}), порог появится по мере поиска.", p0=country, p1=len(rows), p2=MIN_SAMPLE)
     return ""
 
 
@@ -288,14 +287,7 @@ def ask_key(countries: list[str]) -> None:
     from . import bot
     con = db()
     kv_set(con, "await_edit", "k:" + ",".join(countries))
-    bot.send(f"🔑 Вакансии и зарплаты по {', '.join(countries)} берутся из Adzuna, нужен ключ.\n"
-             "Adzuna платный: после регистрации 25 тестовых запросов, дальше подписка с картой "
-             "(цены видны в кабинете после ввода карты). Один сбор по стране тратит 1-2 запроса на каждый поисковый запрос.\n"
-             "1. Зарегистрируйтесь на developer.adzuna.com и подтвердите почту.\n"
-             "2. В Dashboard → API Access Details скопируйте Application ID и Application Key.\n"
-             "3. Пришлите их сюда одним сообщением через пробел: «app_id app_key».\n"
-             "Ключ сохраню на сервере в secrets/, а сообщение с ним удалю из чата. "
-             "Отказаться: /salary без стран (порог по этим странам будет из config.toml).")
+    bot.send(tr("🔑 Вакансии и зарплаты по {p0} берутся из Adzuna, нужен ключ.\nAdzuna платный: после регистрации 25 тестовых запросов, дальше подписка с картой (цены видны в кабинете после ввода карты). Один сбор по стране тратит 1-2 запроса на каждый поисковый запрос.\n1. Зарегистрируйтесь на developer.adzuna.com и подтвердите почту.\n2. В Dashboard → API Access Details скопируйте Application ID и Application Key.\n3. Пришлите их сюда одним сообщением через пробел: «app_id app_key».\nКлюч сохраню на сервере в secrets/, а сообщение с ним удалю из чата. Отказаться: /salary без стран (порог по этим странам будет из config.toml).", p0=', '.join(countries)))
 
 
 def on_key(text: str) -> str:
@@ -303,11 +295,11 @@ def on_key(text: str) -> str:
     import httpx
     parts = text.split()
     if len(parts) != 2:
-        return "Нужно два значения через пробел: «app_id app_key». Пришлите ещё раз или /salary, чтобы отказаться."
+        return tr("Нужно два значения через пробел: «app_id app_key». Пришлите ещё раз или /salary, чтобы отказаться.")
     r = httpx.get("https://api.adzuna.com/v1/api/jobs/gb/search/1",
                   params={"app_id": parts[0], "app_key": parts[1], "results_per_page": 1}, timeout=30)
     if r.status_code != 200:
-        return f"Adzuna не принял ключ (ответ {r.status_code}). Проверьте и пришлите ещё раз."
+        return tr("Adzuna не принял ключ (ответ {p0}). Проверьте и пришлите ещё раз.", p0=r.status_code)
     ADZUNA_KEY.write_text(json.dumps({"app_id": parts[0], "app_key": parts[1]}))
     ADZUNA_KEY.chmod(0o600)
     return ""
@@ -323,7 +315,7 @@ def set_countries(cfg: dict, countries: list[str]) -> None:
         try:
             note = snapshot(cfg, c, con)
         except Exception as e:  # noqa: BLE001
-            note = f"{c}: не удалось собрать вакансии ({e})"
+            note = tr("{p0}: не удалось собрать вакансии ({p1})", p0=c, p1=e)
         if note == "need_key":
             need_key.append(c)
         elif note:
@@ -344,7 +336,7 @@ def tick(cfg: dict) -> None:
     pend = json.loads(kv_get(con, "salary_pending", "") or "{}")
     if pend and time.time() - pend.get("at", 0) > AUTO_APPLY_DAYS * 86400:
         _apply(con, pend["floors"])
-        bot.send("💰 Ответа не было, поставил пороги зарплаты по рынку:\n" + _lines(pend["floors"]) + "\nИзменить: /salary")
+        bot.send(tr("💰 Ответа не было, поставил пороги зарплаты по рынку:\n") + _lines(pend["floors"]) + tr("\nИзменить: /salary"))
         return
     if pend or time.time() - float(kv_get(con, "salary_checked_at", "0") or 0) < 86400:
         return
@@ -377,12 +369,11 @@ def propose(cfg: dict, con=None, force: bool = False, only: list[str] | None = N
     if only is not None:
         m = {k: v for k, v in m.items() if k in only}
     s = cfg.get("salary", {})
-    default = (f"Остальные страны: от {_fmt(s.get('min_rub'))}, руководящим от {_fmt(s.get('min_rub_strong_role'))} "
-               "(config.toml).")
+    default = (tr("Остальные страны: от {p0}, руководящим от {p1} (config.toml).", p0=_fmt(s.get('min_rub')), p1=_fmt(s.get('min_rub_strong_role'))))
     if not m:
         cur = _floors_kv(con)
         return ("💰 " + (_lines(cur) + "\n" if cur else "") + default
-                + f"\nДля подбора по рынку мало вакансий с вилкой: нужно от {MIN_SAMPLE} по одной стране.")
+                + tr("\nДля подбора по рынку мало вакансий с вилкой: нужно от {p0} по одной стране.", p0=MIN_SAMPLE))
     new, now, changed = {}, {}, False
     for mk, x in m.items():
         cb, cs = floors(cfg, mk, con)
@@ -391,14 +382,10 @@ def propose(cfg: dict, con=None, force: bool = False, only: list[str] | None = N
         new[mk] = {"base": base, "strong": max(x["strong"] or cs, base)}
         changed |= abs(base - cb) / max(cb, 1) >= 0.1 or abs(new[mk]["strong"] - cs) / max(cs, 1) >= 0.1
     if not force and not changed:
-        return "💰 Пороги совпадают с рынком:\n" + _lines(new)
+        return tr("💰 Пороги совпадают с рынком:\n") + _lines(new)
     kv_set(con, "salary_pending", json.dumps({"floors": new, "at": time.time()}))
-    text = ("💰 <b>Пороги зарплаты по рынку</b>, ₽ в месяц, верх вилки\n"
-            "Порог: нижняя четверть вилок вашей профессии, отдельно по странам.\n\n"
-            "Сейчас:\n" + _lines(now) + "\n\nПо рынку:\n" + _lines(new, m) + f"\n\n{default}\n\n"
-            "Поставить по рынку? Или пришлите свои цифры, по строке на страну: «RU 250000 / 300000».\n"
-            f"Без ответа через {AUTO_APPLY_DAYS} дня поставлю цифры по рынку.")
-    bot.send(text, [[("✅ Поставить", "s:apply:"), ("Оставить как есть", "s:keep:"), ("✏️ Свои цифры", "s:edit:")]])
+    text = (tr("💰 <b>Пороги зарплаты по рынку</b>, ₽ в месяц, верх вилки\nПорог: нижняя четверть вилок вашей профессии, отдельно по странам.\n\nСейчас:\n") + _lines(now) + tr("\n\nПо рынку:\n") + _lines(new, m) + tr("\n\n{p0}\n\nПоставить по рынку? Или пришлите свои цифры, по строке на страну: «RU 250000 / 300000».\nБез ответа через {p1} дня поставлю цифры по рынку.", p0=default, p1=AUTO_APPLY_DAYS))
+    bot.send(text, [[(tr("✅ Поставить"), "s:apply:"), (tr("Оставить как есть"), "s:keep:"), (tr("✏️ Свои цифры"), "s:edit:")]])
     return text
 
 
@@ -406,14 +393,14 @@ def on_button(con, action: str) -> str:
     pend = json.loads(kv_get(con, "salary_pending", "") or "{}")
     if action == "apply" and pend:
         _apply(con, pend["floors"])
-        return "✅ пороги поставлены"
+        return tr("✅ пороги поставлены")
     if action == "keep":
         kv_set(con, "salary_pending", "")
-        return "оставил как есть"
+        return tr("оставил как есть")
     if action == "edit":
         kv_set(con, "await_edit", "s:")
-        return "✏️ пришлите цифры по строке на страну: «RU 250000 / 300000»"
-    return "предложение уже не действует"
+        return tr("✏️ пришлите цифры по строке на страну: «RU 250000 / 300000»")
+    return tr("предложение уже не действует")
 
 
 def on_text(con, text: str) -> str:
@@ -426,6 +413,6 @@ def on_text(con, text: str) -> str:
         if nums:
             new[(mk.group(1) if mk else main).upper()] = {"base": nums[0], "strong": max(nums[-1], nums[0])}
     if not new:
-        return "Не нашёл цифр. Пример: «RU 250000 / 300000», по строке на страну."
+        return tr("Не нашёл цифр. Пример: «RU 250000 / 300000», по строке на страну.")
     _apply(con, new)
-    return "💰 Пороги:\n" + _lines(new)
+    return tr("💰 Пороги:\n") + _lines(new)
