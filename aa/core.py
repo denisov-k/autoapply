@@ -71,6 +71,11 @@ def load_config() -> dict:
     return cfg
 
 
+# httpx на уровне INFO пишет полный адрес каждого запроса, а в адресах Telegram API есть токен бота: не пишем
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+
 def setup_logging(name: str = "autoapply") -> logging.Logger:
     log = logging.getLogger("aa")
     if log.handlers:

@@ -300,3 +300,9 @@ class ProfileEvals(TempEnv):
         (self.tmp / "work").mkdir(exist_ok=True)
         (self.tmp / "work" / "run.lock").write_text("1")
         self.assertIn("идёт поиск", profiles.create("другой"))
+
+
+class NoTokenInLogs(TempEnv):
+    def test_httpx_quiet(self):
+        import logging
+        self.assertGreaterEqual(logging.getLogger("httpx").level, logging.WARNING)   # адреса с токеном бота не в журнал
